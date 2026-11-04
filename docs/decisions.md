@@ -1,0 +1,33 @@
+# Decisions
+
+Newest first. Add an entry when the team picks something other people depend on.
+
+## 2026-11-03: Repo setup
+
+Created with Cookiecutter Data Science v2.3.0, as our professor asked:
+
+```bash
+ccds https://github.com/drivendataorg/cookiecutter-data-science
+```
+
+Options chosen:
+
+| Option | Choice | Why |
+|---|---|---|
+| Python | 3.12 | Well supported by ML libraries |
+| Environment manager | uv, with `pyproject.toml` | `uv.lock` gives everyone identical dependencies |
+| Packages | basic | numpy, pandas, scikit-learn, matplotlib and Jupyter |
+| Tests and linting | pytest and ruff | Fast, with almost no configuration |
+| Dataset storage | none | Not chosen yet; see the open questions below |
+| Docs site | none | Markdown files are enough for this project |
+| License | none | Private coursework |
+
+## Open questions
+
+Move each of these into an entry above once it's decided.
+
+- Which marker are we predicting, and how is it labelled?
+- Which dataset are we using, and where will the team share it?
+- Which framework will the MLP use: PyTorch, or scikit-learn's `MLPClassifier`?
+- What is the train/validation/test split strategy?
+- Which metric decides the best model?

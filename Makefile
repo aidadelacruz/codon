@@ -1,0 +1,96 @@
+#################################################################################
+# GLOBALS                                                                       #
+#################################################################################
+
+PROJECT_NAME = mlp-breast-cancer-rna-prediction-model
+PYTHON_INTERPRETER = uv run python
+
+#################################################################################
+# COMMANDS                                                                      #
+#################################################################################
+
+
+## First-time setup: create the environment and install git hooks
+.PHONY: setup
+setup: requirements
+	uv run pre-commit install
+
+
+## Install Python dependencies (run after every pull that changes uv.lock)
+.PHONY: requirements
+requirements:
+	uv sync
+
+
+## Delete all compiled Python files
+.PHONY: clean
+clean:
+	find . -type f -name "*.py[co]" -delete
+	find . -type d -name "__pycache__" -delete
+
+
+## Check formatting, lint rules and notebook outputs (use `make format` to fix)
+.PHONY: lint
+lint:
+	uv run ruff format --check
+	uv run ruff check
+	find notebooks -name '*.ipynb' -not -path '*/.ipynb_checkpoints/*' -exec uv run nbstripout --verify {} +
+
+## Format source code with ruff
+.PHONY: format
+format:
+	uv run ruff check --fix
+	uv run ruff format
+
+
+## Run tests
+.PHONY: test
+test:
+	uv run pytest tests
+
+
+## Run everything CI runs
+.PHONY: check
+check: lint test
+
+
+#################################################################################
+# PROJECT RULES                                                                 #
+#################################################################################
+
+
+## Make dataset
+.PHONY: data
+data: requirements
+	$(PYTHON_INTERPRETER) breast_cancer_mlp/dataset.py
+
+
+## Make features from the processed dataset
+.PHONY: features
+features:
+	$(PYTHON_INTERPRETER) breast_cancer_mlp/features.py
+
+
+## Train the model
+.PHONY: train
+train:
+	$(PYTHON_INTERPRETER) breast_cancer_mlp/modeling/train.py
+
+
+#################################################################################
+# Self Documenting Commands                                                     #
+#################################################################################
+
+.DEFAULT_GOAL := help
+
+define PRINT_HELP_PYSCRIPT
+import re, sys; \
+lines = '\n'.join([line for line in sys.stdin]); \
+matches = re.findall(r'\n## (.*)\n[\s\S]+?\n([a-zA-Z_-]+):', lines); \
+print('Available rules:\n'); \
+print('\n'.join(['{:25}{}'.format(*reversed(match)) for match in matches]))
+endef
+export PRINT_HELP_PYSCRIPT
+
+help:
+	@$(PYTHON_INTERPRETER) -c "${PRINT_HELP_PYSCRIPT}" < $(MAKEFILE_LIST)

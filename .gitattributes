@@ -1,0 +1,2 @@
+# Normalize line endings so Mac, Linux and Windows don't produce noisy diffs
+* text=auto
