@@ -12,7 +12,7 @@ Fill these in as a team, then keep them current.
 
 | | |
 |---|---|
-| **Team** |Brandon Ram([@brandonaram12](https://github.com/brandonaram12))|
+| **Team** |Brandon Ram([@brandonaram12](https://github.com/brandonaram12))<br>Angel Torres |
 | **Due dates** | TODO: milestones and final deadline |
 | **Prediction target** | TODO: which marker, and how it is labelled |
 | **Dataset** | TODO: see [Data](#data) |
