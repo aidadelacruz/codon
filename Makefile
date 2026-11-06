@@ -2,7 +2,7 @@
 # GLOBALS                                                                       #
 #################################################################################
 
-PROJECT_NAME = mlp-breast-cancer-rna-prediction-model
+PROJECT_NAME = codon
 PYTHON_INTERPRETER = uv run python
 
 #################################################################################
