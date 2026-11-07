@@ -1,4 +1,4 @@
-# mlp-breast-cancer-rna-prediction-model
+# codon
 
 <a target="_blank" href="https://cookiecutter-data-science.drivendata.org/">
     <img src="https://img.shields.io/badge/CCDS-Project%20template-328F97?logo=cookiecutter" />
@@ -12,7 +12,7 @@ Fill these in as a team, then keep them current.
 
 | | |
 |---|---|
-| **Team** |Brandon Ram([@brandonaram12](https://github.com/brandonaram12))<br>Angel Torres | Aida de la Cruz | Matin Nazamy
+| **Team** |Brandon Ram([@brandonaram12](https://github.com/brandonaram12))<br>Angel Torres  <br>Aida de la Cruz  <br>Matin Nazamy |
 | **Due dates** | TODO: milestones and final deadline |
 | **Prediction target** | TODO: which marker, and how it is labelled |
 | **Dataset** | TODO: see [Data](#data) |
@@ -33,8 +33,8 @@ Fill these in as a team, then keep them current.
 2. Clone the repo and set it up. This installs Python 3.12 if you need it, creates `.venv`, installs the locked dependencies and adds the git hooks.
 
    ```bash
-   git clone https://github.com/ccny-csci1910/mlp-breast-cancer-rna-prediction-model.git
-   cd mlp-breast-cancer-rna-prediction-model
+   git clone https://github.com/ccny-csci1910/codon.git
+   cd codon
    make setup
    ```
 
