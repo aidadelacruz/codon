@@ -15,7 +15,7 @@ Fill these in as a team, then keep them current.
 | **Team** |Brandon Ram([@brandonaram12](https://github.com/brandonaram12))<br>Angel Torres  <br>Aida de la Cruz  <br>Matin Nazamy |
 | **Due dates** | TODO: milestones and final deadline |
 | **Prediction target** | TODO: which marker, and how it is labelled |
-| **Dataset** | TODO: see [Data](#data) |
+| **Dataset** | [GSE81538](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE81538), see [Data](#data) |
 | **Task tracking** | [GitHub Issues](../../issues) |
 
 ## Quick start
@@ -56,19 +56,23 @@ Run `make` on its own to list these. On Windows without `make`, use the `uv` com
 | `make requirements` | Install dependencies after a pull | `uv sync` |
 | `make format` | Auto-fix style | `uv run ruff check --fix`, then `uv run ruff format` |
 | `make check` | Run everything CI runs | `uv run ruff format --check`, `uv run ruff check`, `uv run pytest tests` |
-| `make data` | Run the dataset step | `uv run python breast_cancer_mlp/dataset.py` |
+| `make data` | Download the dataset into `data/raw/` | `uv run python breast_cancer_mlp/dataset.py` |
 | `make features` | Run the feature step | `uv run python breast_cancer_mlp/features.py` |
 | `make train` | Train the model | `uv run python breast_cancer_mlp/modeling/train.py` |
 
-The `data`, `features` and `train` steps are still template placeholders until we implement them.
+The `features` and `train` steps are still template placeholders until we implement them.
 
 ## Data
 
 Data and trained models are **not stored in git**. Only the empty folders are.
 
-- **Source:** TODO: link, version and access steps
-- **Where the team shares it:** TODO: for example, a shared drive link
-- **Where it goes locally:** original files in `data/raw/`, which you should never edit by hand
+- **Source:** NCBI GEO [GSE81538](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE81538), the SCAN-B training cohort: RNA-seq of 405 primary breast tumors with consensus ER, PgR, HER2, Ki67, grade and PAM50 labels. Public, no login needed.
+- **How to get it:** run `make data` (about 55 MB). It downloads into `data/raw/` and skips files you already have; use `uv run python breast_cancer_mlp/dataset.py --force` to download again.
+- **What you get:**
+  - `data/raw/GSE81538_gene_expression_405_transformed.csv.gz`: genes x samples (`T1` to `T405`), log2(FPKM + 0.1)
+  - `data/raw/GSE81538_series_matrix.txt.gz`: GEO sample metadata
+  - `data/interim/sample_metadata.csv`: one row per sample, one column per label, such as `pam50_subtype` and `er_consensus`
+- **Rule:** never edit files in `data/raw/` by hand
 
 Check the dataset's terms before sharing it anywhere. Some cancer genomics data is controlled-access.
 
