@@ -78,6 +78,7 @@ Data and trained models are **not stored in git**. Only the empty folders are.
 - **What you get**, for each dataset:
   - `data/raw/<GSE>_gene_expression_*_transformed.csv.gz`: genes x samples, log2(FPKM + 0.1)
   - `data/raw/<GSE>*_series_matrix.txt.gz`: GEO sample metadata. Load it as a table with `load_metadata("GSE81538")` from `breast_cancer_mlp/metadata.py`
+- **Both datasets as one table:** `X, labels = load_combined()` from `breast_cancer_mlp/metadata.py` gives 3,678 tumors x 18,213 shared genes, with labels coded the same way (`er`, `pgr`, `her2` as 0/1, `grade` 1 to 3, `pam50`) and a `dataset` column for splitting. It already takes care of the points below.
 - **Before combining the two datasets:**
   - **Duplicates:** GSE96058 includes 136 tumors sequenced twice (named like `F3265repl`; `load_metadata` marks them with `is_replicate`). Keep both copies in the same train/test split by grouping on `tumor_id`, or drop them. Otherwise test results will look better than they are.
   - **Genes:** the files list different genes (18,802 vs 30,865). Use the 18,213 they share.
