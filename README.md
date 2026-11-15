@@ -15,7 +15,7 @@ Fill these in as a team, then keep them current.
 | **Team** |Brandon Ram([@brandonaram12](https://github.com/brandonaram12))<br>Angel Torres  <br>Aida de la Cruz  <br>Matin Nazamy |
 | **Due dates** | TODO: milestones and final deadline |
 | **Prediction target** | TODO: which marker, and how it is labelled |
-| **Dataset** | [GSE81538](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE81538), see [Data](#data) |
+| **Dataset** | [GSE81538](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE81538) and [GSE96058](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE96058), see [Data](#data) |
 | **Task tracking** | [GitHub Issues](../../issues) |
 
 ## Quick start
@@ -53,10 +53,11 @@ Run `make` on its own to list these. On Windows without `make`, use the `uv` com
 | Command | What it does | Without `make` |
 |---|---|---|
 | `make setup` | First-time setup | `uv sync`, then `uv run pre-commit install` |
+| `make kernel` | Register the "Python (codon)" Jupyter kernel (part of `make setup`) | `uv run python -m ipykernel install --sys-prefix --name codon --display-name "Python (codon)"` |
 | `make requirements` | Install dependencies after a pull | `uv sync` |
 | `make format` | Auto-fix style | `uv run ruff check --fix`, then `uv run ruff format` |
 | `make check` | Run everything CI runs | `uv run ruff format --check`, `uv run ruff check`, `uv run pytest tests` |
-| `make data` | Download the dataset into `data/raw/` | `uv run python breast_cancer_mlp/dataset.py` |
+| `make data` | Download both datasets into `data/raw/` | `uv run python breast_cancer_mlp/dataset.py` |
 | `make features` | Run the feature step | `uv run python breast_cancer_mlp/features.py` |
 | `make train` | Train the model | `uv run python breast_cancer_mlp/modeling/train.py` |
 
@@ -66,12 +67,22 @@ The `features` and `train` steps are still template placeholders until we implem
 
 Data and trained models are **not stored in git**. Only the empty folders are.
 
-- **Source:** NCBI GEO [GSE81538](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE81538), the SCAN-B training cohort: RNA-seq of 405 primary breast tumors with consensus ER, PgR, HER2, Ki67, grade and PAM50 labels. Public, no login needed.
-- **How to get it:** run `make data` (about 55 MB). It downloads into `data/raw/` and skips files you already have; use `uv run python breast_cancer_mlp/dataset.py --force` to download again.
-- **What you get:**
-  - `data/raw/GSE81538_gene_expression_405_transformed.csv.gz`: genes x samples (`T1` to `T405`), log2(FPKM + 0.1)
-  - `data/raw/GSE81538_series_matrix.txt.gz`: GEO sample metadata
-  - `data/interim/sample_metadata.csv`: one row per sample, one column per label, such as `pam50_subtype` and `er_consensus`
+- **Source:** two public NCBI GEO datasets from the same Swedish study (SCAN-B), sequenced and processed the same way. No login needed.
+
+  | Dataset | Tumors | Labels |
+  |---|---|---|
+  | [GSE81538](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE81538) | 405 | Three-pathologist consensus: ER/PgR scores 0 to 3, HER2 0/1, Ki67 %, grade 1 to 3, PAM50 subtype |
+  | [GSE96058](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE96058) | 3,273, plus 136 duplicates | Routine clinical pathology: ER/PgR/HER2/Ki67 as 0/1 with some missing, grade G1 to G3, PAM50 subtype, plus age, tumor size, lymph nodes, survival and treatment |
+
+- **How to get it:** run `make data` (about 650 MB, a few minutes). It downloads any file missing from `data/raw/` and skips the rest. To download a file again, delete it and rerun.
+- **What you get**, for each dataset:
+  - `data/raw/<GSE>_gene_expression_*_transformed.csv.gz`: genes x samples, log2(FPKM + 0.1)
+  - `data/raw/<GSE>*_series_matrix.txt.gz`: GEO sample metadata. Load it as a table with `load_metadata("GSE81538")` from `breast_cancer_mlp/metadata.py`
+- **Before combining the two datasets:**
+  - **Duplicates:** GSE96058 includes 136 tumors sequenced twice (named like `F3265repl`; `load_metadata` marks them with `is_replicate`). Keep both copies in the same train/test split by grouping on `tumor_id`, or drop them. Otherwise test results will look better than they are.
+  - **Genes:** the files list different genes (18,802 vs 30,865). Use the 18,213 they share.
+  - **Labels:** they're coded differently. ER/PgR in GSE81538 are scores 0 to 3 (score > 0 counts as positive); grade is 1 to 3 in GSE81538 and G1 to G3 in GSE96058.
+  - **Model outputs:** the `*_prediction_mgc` and `*_prediction_sgc` columns are predictions from the original paper's models. Don't use them as labels or features.
 - **Rule:** never edit files in `data/raw/` by hand
 
 Check the dataset's terms before sharing it anywhere. Some cancer genomics data is controlled-access.

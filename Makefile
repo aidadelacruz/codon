@@ -10,10 +10,16 @@ PYTHON_INTERPRETER = uv run python
 #################################################################################
 
 
-## First-time setup: create the environment and install git hooks
+## First-time setup: create the environment, Jupyter kernel and git hooks
 .PHONY: setup
-setup: requirements
+setup: requirements kernel
 	uv run pre-commit install
+
+
+## Register this project's environment as the "codon" Jupyter kernel
+.PHONY: kernel
+kernel:
+	uv run python -m ipykernel install --sys-prefix --name codon --display-name "Python (codon)"
 
 
 ## Install Python dependencies (run after every pull that changes uv.lock)
