@@ -71,6 +71,12 @@ data: requirements
 	$(PYTHON_INTERPRETER) breast_cancer_mlp/dataset.py
 
 
+## Freeze the train/val/test split into data/splits/ (only needed once)
+.PHONY: split
+split:
+	$(PYTHON_INTERPRETER) breast_cancer_mlp/split.py
+
+
 ## Make features from the processed dataset
 .PHONY: features
 features:

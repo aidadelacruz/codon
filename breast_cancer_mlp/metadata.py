@@ -13,6 +13,10 @@ import pandas as pd
 
 from breast_cancer_mlp.config import RAW_DATA_DIR
 
+# GSE81538 gives Ki67 as % of stained cells; GSE96058 only gives high/low.
+# A tumor counts as Ki67-high above this percentage (Brueffer 2018: > 20% = high).
+KI67_HIGH_CUTOFF = 20
+
 
 def parse_series_matrix(path: Path) -> pd.DataFrame:
     """Turn a series matrix into a table with one row per sample.
@@ -65,9 +69,9 @@ def load_combined(raw_dir: Path = RAW_DATA_DIR) -> tuple[pd.DataFrame, pd.DataFr
         X, labels = load_combined()
 
     X is samples x genes (only the genes both datasets share). labels has the same
-    rows in the same order, with columns dataset, pam50, er, pgr, her2 and grade,
-    coded the same way for both datasets (er/pgr/her2 are 0/1, grade is 1 to 3).
-    Some er/pgr/her2/grade values are missing; drop those rows for that label.
+    rows in the same order, with columns dataset, pam50, er, pgr, her2, ki67 and grade,
+    coded the same way for both datasets (er/pgr/her2/ki67 are 0/1, grade is 1 to 3).
+    Some er/pgr/her2/ki67/grade values are missing; drop those rows for that label.
     GSE96058's repeated samples are left out, so each tumor appears once.
     """
     # 1. Expression: keep the genes both files share, then stack the samples.
@@ -94,6 +98,7 @@ def load_combined(raw_dir: Path = RAW_DATA_DIR) -> tuple[pd.DataFrame, pd.DataFr
                     "er": (meta_small["er_consensus"] > 0).astype("Int64"),
                     "pgr": (meta_small["pgr_consensus"] > 0).astype("Int64"),
                     "her2": meta_small["her2_consensus"].astype("Int64"),
+                    "ki67": (meta_small["ki67_consensus"] > KI67_HIGH_CUTOFF).astype("Int64"),
                     "grade": meta_small["nhg_consensus"].astype("Int64"),
                 }
             ),
@@ -104,6 +109,7 @@ def load_combined(raw_dir: Path = RAW_DATA_DIR) -> tuple[pd.DataFrame, pd.DataFr
                     "er": meta_big["er_status"].astype("Int64"),
                     "pgr": meta_big["pgr_status"].astype("Int64"),
                     "her2": meta_big["her2_status"].astype("Int64"),
+                    "ki67": meta_big["ki67_status"].astype("Int64"),
                     "grade": meta_big["nhg"].str.removeprefix("G").astype("Int64"),
                 }
             ),
