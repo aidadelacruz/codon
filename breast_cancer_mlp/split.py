@@ -44,11 +44,11 @@ That runs `uv run python breast_cancer_mlp/split.py`. Without uv, run
 `.venv/bin/python breast_cancer_mlp/split.py` from the same folder.
 """
 
+from loguru import logger
 import numpy as np
 import pandas as pd
-import typer
-from loguru import logger
 from sklearn.model_selection import train_test_split
+import typer
 
 from breast_cancer_mlp.config import DATA_DIR, RANDOM_SEED, RAW_DATA_DIR
 from breast_cancer_mlp.metadata import load_combined, load_metadata
@@ -77,8 +77,9 @@ MIN_EXPRESSED_FRACTION = 0.5
 app = typer.Typer()
 
 
-def stratum_keys(labels: pd.DataFrame, columns: list[str] = STRATIFY_ON,
-                 min_size: int = MIN_STRATUM_SIZE) -> pd.Series:
+def stratum_keys(
+    labels: pd.DataFrame, columns: list[str] = STRATIFY_ON, min_size: int = MIN_STRATUM_SIZE
+) -> pd.Series:
     """One stratum name per tumor, combining as many labels as group sizes allow.
 
     Each tumor first gets the key of all labels, e.g. "1|0|NA|1|2" for
@@ -111,8 +112,9 @@ def make_assignments(labels: pd.DataFrame, seed: int = RANDOM_SEED) -> pd.DataFr
     return out
 
 
-def expressed_genes(X_train: pd.DataFrame,
-                    min_fraction: float = MIN_EXPRESSED_FRACTION) -> pd.Index:
+def expressed_genes(
+    X_train: pd.DataFrame, min_fraction: float = MIN_EXPRESSED_FRACTION
+) -> pd.Index:
     """Genes above the not-expressed floor in at least min_fraction of training tumors.
 
     Decided from the training tumors only, so val and test don't influence the features.
@@ -130,8 +132,9 @@ def load_clinical(raw_dir=RAW_DATA_DIR) -> pd.DataFrame:
       the routine clinical HER2 call); only the *_consensus columns are kept
     - the replicate bookkeeping columns
     """
-    clinical = pd.concat([load_metadata(TEST_DATASET, raw_dir),
-                          load_metadata(TRAIN_DATASET, raw_dir)])
+    clinical = pd.concat(
+        [load_metadata(TEST_DATASET, raw_dir), load_metadata(TRAIN_DATASET, raw_dir)]
+    )
     drop = [c for c in clinical.columns if "_prediction_" in c or "reading" in c]
     return clinical.drop(columns=drop + ["her2_clinical_status", "is_replicate", "tumor_id"])
 
@@ -145,8 +148,9 @@ def column_groups(df: pd.DataFrame) -> tuple[list[str], list[str], list[str]]:
     return labels, clinical, genes
 
 
-def load_split(split_file=SPLIT_FILE, raw_dir=RAW_DATA_DIR
-               ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+def load_split(
+    split_file=SPLIT_FILE, raw_dir=RAW_DATA_DIR
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """The train, val and test DataFrames: labels, clinical data, then genes."""
     if not split_file.exists():
         raise FileNotFoundError(f"{split_file} is missing. Run `make split` first.")
@@ -155,22 +159,26 @@ def load_split(split_file=SPLIT_FILE, raw_dir=RAW_DATA_DIR
 
     unknown = assignments.index.difference(labels.index)
     if len(unknown):
-        raise ValueError(f"{len(unknown)} samples in {split_file.name} are not in the data, "
-                         f"e.g. {list(unknown[:3])}")
+        raise ValueError(
+            f"{len(unknown)} samples in {split_file.name} are not in the data, "
+            f"e.g. {list(unknown[:3])}"
+        )
 
     split = assignments["split"]
     genes = expressed_genes(X.loc[split.index[split == "train"]])
-    logger.info(f"Keeping {len(genes)} of {X.shape[1]} genes (expressed in "
-                f">= {MIN_EXPRESSED_FRACTION:.0%} of training tumors)")
+    logger.info(
+        f"Keeping {len(genes)} of {X.shape[1]} genes (expressed in "
+        f">= {MIN_EXPRESSED_FRACTION:.0%} of training tumors)"
+    )
 
     clinical = load_clinical(raw_dir)
-    clashes = clinical.columns.intersection(genes).union(clinical.columns.intersection(LABEL_COLUMNS))
+    clashes = clinical.columns.intersection(genes).union(
+        clinical.columns.intersection(LABEL_COLUMNS)
+    )
     if len(clashes):
         raise ValueError(f"Clinical columns share a name with a gene or label: {list(clashes)}")
 
-    table = (labels[LABEL_COLUMNS]
-             .join(clinical, how="left")
-             .join(X[genes].astype("float32")))
+    table = labels[LABEL_COLUMNS].join(clinical, how="left").join(X[genes].astype("float32"))
     out = []
     for name in ("train", "val", "test"):
         df = table.loc[split.index[split == name]]  # same columns in all three
@@ -207,8 +215,10 @@ def main(force: bool = typer.Option(False, help="Overwrite an existing split fil
     train, val, test = load_split()
     for name, df in (("train", train), ("val", val), ("test", test)):
         labels, clinical, genes = column_groups(df)
-        logger.info(f"{name}: {df.shape[0]} tumors | {len(labels)} label, "
-                    f"{len(clinical)} clinical, {len(genes)} gene columns")
+        logger.info(
+            f"{name}: {df.shape[0]} tumors | {len(labels)} label, "
+            f"{len(clinical)} clinical, {len(genes)} gene columns"
+        )
     with pd.option_context("display.max_rows", None):
         print("\n% of tumors in each class (NA = label missing):")
         print(summarize(train, val, test).to_string())
