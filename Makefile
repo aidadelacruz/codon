@@ -10,10 +10,16 @@ PYTHON_INTERPRETER = uv run python
 #################################################################################
 
 
-## First-time setup: create the environment and install git hooks
+## First-time setup: create the environment, Jupyter kernel and git hooks
 .PHONY: setup
-setup: requirements
+setup: requirements kernel
 	uv run pre-commit install
+
+
+## Register this project's environment as the "codon" Jupyter kernel
+.PHONY: kernel
+kernel:
+	uv run python -m ipykernel install --sys-prefix --name codon --display-name "Python (codon)"
 
 
 ## Install Python dependencies (run after every pull that changes uv.lock)
@@ -63,6 +69,12 @@ check: lint test
 .PHONY: data
 data: requirements
 	$(PYTHON_INTERPRETER) breast_cancer_mlp/dataset.py
+
+
+## Freeze the train/val/test split into data/splits/ (only needed once)
+.PHONY: split
+split:
+	$(PYTHON_INTERPRETER) breast_cancer_mlp/split.py
 
 
 ## Make features from the processed dataset

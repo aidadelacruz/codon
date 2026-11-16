@@ -1,6 +1,7 @@
 # Data: the folder layout is committed, the contents are not
 /data/**
 !/data/**/
+!/data/splits/**/
 !/data/**/.gitkeep
 
 # Trained models: too large for git, share them outside the repo
