@@ -97,7 +97,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md). In short: pick an issue, work on a bran
 | See what needs doing | [GitHub Issues](../../issues) |
 | Find out why something was chosen | [docs/decisions.md](docs/decisions.md) |
 | See which models have been tried | [reports/experiments.md](reports/experiments.md) |
-| Use Claude Code on this repo | [CLAUDE.md](CLAUDE.md), which it reads automatically |
+
 
 ## Project organization
 
@@ -105,7 +105,6 @@ Created with [Cookiecutter Data Science](https://cookiecutter-data-science.drive
 
 ```
 ├── .github/              <- CI workflow and pull request template
-├── CLAUDE.md             <- Project instructions for Claude Code
 ├── CONTRIBUTING.md       <- How we work together
 ├── Makefile              <- Commands such as `make check` and `make train`
 ├── pyproject.toml        <- Dependencies and tool configuration
