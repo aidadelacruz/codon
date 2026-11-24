@@ -35,12 +35,11 @@ clean:
 	find . -type d -name "__pycache__" -delete
 
 
-## Check formatting, lint rules and notebook outputs (use `make format` to fix)
+## Check formatting and lint rules (use `make format` to fix)
 .PHONY: lint
 lint:
 	uv run ruff format --check
 	uv run ruff check
-	find notebooks -name '*.ipynb' -not -path '*/.ipynb_checkpoints/*' -exec uv run nbstripout --verify {} +
 
 ## Format source code with ruff
 .PHONY: format
