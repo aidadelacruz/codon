@@ -1,28 +1,177 @@
+"""Model inputs for the multi-task MLP, made once and shared with the single-task MLPs.
+
+    make features        # or: uv run python breast_cancer_mlp/features.py
+
+Builds three gene inputs, each with and without per-tumor normalization (6 files):
+
+    | Input        | Features                                        |
+    |--------------|-------------------------------------------------|
+    | all          | every gene kept by split.py (~16k), per-gene z-scored |
+    | wilcoxon1000 | top 1,000 genes by association with the targets, z-scored |
+    | pca500       | first 500 principal components of the z-scored genes |
+
+    A "_sw" suffix (sample-wise, e.g. pca500_sw) means each tumor was first z-scored across its own genes, similar to the method used in Zhang 2026.
+
+Every fitted step (gene ranking, scaler, PCA) learns from training tumors only (training split resulting from split.py), then is
+applied unchanged to val and test, so no held-out information leaks into the inputs.
+
+Outputs (ignored by git, like the rest of data/ and models/):
+    data/processed/features/<input>.npz   X_train, X_val, X_test, feature names
+    data/processed/features/labels.csv    targets + split, rows in the same order as X
+    models/features/<input>.joblib        fitted genes + pipeline, to transform new samples
+
+    from breast_cancer_mlp.features import load_features
+    data = load_features("pca500")      # {"train": (X, y), "val": (X, y), "test": (X, y)}
+"""
+
 from pathlib import Path
 
+import joblib
 from loguru import logger
-from tqdm import tqdm
+import numpy as np
+import pandas as pd
+from scipy.stats import kruskal, mannwhitneyu
+from sklearn.decomposition import PCA
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
 import typer
 
-from breast_cancer_mlp.config import PROCESSED_DATA_DIR
+from breast_cancer_mlp.config import MODELS_DIR, PROCESSED_DATA_DIR, RANDOM_SEED
+from breast_cancer_mlp.split import column_groups, load_split
+
+FEATURES_DIR = PROCESSED_DATA_DIR / "features"
+SPLITS = ["train", "val", "test"]
+BINARY_TARGETS = ["er", "pgr", "her2", "ki67"]
+# pam50 is saved as an optional auxiliary target (Qiu 2026 used subtype as a joint head)
+TARGETS = BINARY_TARGETS + ["grade", "pam50"]
+
+N_TOP = 1000  # Wilcoxon top-1k: a finalist in our XGBoost baseline (notebook 1.0)
+N_PCA = 500  # 500 PCA components as model input (Beebe-Wang 2021, MD-AD)
 
 app = typer.Typer()
 
 
+def sample_normalize(X: pd.DataFrame) -> pd.DataFrame:
+    """Z-score each tumor across its own genes (Zhang 2026, Supp. 1.2).
+
+    Matches GEX-nils preprocess_scanb_merge_geo.py: StandardScaler().fit_transform(X.T).T
+    on log2(FPKM + 0.1), which our GEO files already hold. Each row uses only its own
+    values, so there is nothing to fit and nothing can leak between splits.
+    """
+    return X.sub(X.mean(axis=1), axis=0).div(X.std(axis=1, ddof=0), axis=0)
+
+
+def rank_genes(X: pd.DataFrame, y: pd.DataFrame) -> list[str]:
+    """Genes ordered by their strongest association with any biomarker, best first.
+
+    Same ranking as the XGBoost baseline (notebook 1.0) so the two models share gene sets.
+    Wilcoxon rank-sum for the binary targets (Zhang 2026 selected genes with Wilcoxon
+    rank-sum) and Kruskal-Wallis for 3-class grade. Tumors missing a label are skipped
+    for that target only.
+    """
+    # values and ranks are numpy arrays for speed, but ranks are returned as a DataFrame to keep gene names
+    values, ranks = X.to_numpy(), {}
+    # for each target, compute the effect size of each gene and rank genes by effect size
+    for t in BINARY_TARGETS:
+        # seen is a boolean array indicating which samples have a non-null label for target t
+        seen = y[t].notna().to_numpy()
+        # lab is the label for target t, converted to int and then to numpy array
+        lab = y.loc[seen, t].astype(int).to_numpy()
+        # pos and neg are the values of the genes for the positive and negative samples, respectively
+        pos, neg = values[seen][lab == 1], values[seen][lab == 0]
+        # effect size |AUC - 0.5|: how well the gene alone separates positives from negatives
+        auc = mannwhitneyu(pos, neg, axis=0).statistic / (len(pos) * len(neg))
+        ranks[t] = pd.Series(np.abs(auc - 0.5), index=X.columns).rank(ascending=False)
+    # seen, is the grade column not null
+    seen = y["grade"].notna().to_numpy()
+    # g is the grade column converted to int and then to numpy array
+    g = y.loc[seen, "grade"].astype(int).to_numpy()
+    # h is the Kruskal-Wallis test statistic for the grade column
+    h = kruskal(*[values[seen][g == k] for k in (1, 2, 3)], axis=0).statistic
+    # rank the genes by the Kruskal-Wallis test statistic
+    ranks["grade"] = pd.Series(h, index=X.columns).rank(ascending=False)
+
+    ranks = pd.DataFrame(ranks)
+    # best rank across targets first (keeps genes specific to one biomarker), mean rank breaks ties
+    order = ranks.assign(best=ranks.min(axis=1), mean=ranks.mean(axis=1)).sort_values(
+        ["best", "mean"]
+    )
+    return order.index.tolist()
+
+
+# function to load features from the npz file and labels from the csv file
+def load_features(name: str, features_dir: Path = FEATURES_DIR) -> dict:
+    """{split: (X, y)} for one input, e.g. "pca500" or "all_sw". y keeps NaN for missing labels."""
+    # data and labels are loaded
+    data = np.load(features_dir / f"{name}.npz")
+    labels = pd.read_csv(features_dir / "labels.csv", index_col="sample")
+    # returns a dictionary with keys as splits and values as tuples of X and y for each split
+    return {s: (data[f"X_{s}"], labels.loc[labels["split"] == s, TARGETS]) for s in SPLITS}
+
+
+# app comand turns main into command-line interface
 @app.command()
-def main(
-    # ---- REPLACE DEFAULT PATHS AS APPROPRIATE ----
-    input_path: Path = PROCESSED_DATA_DIR / "dataset.csv",
-    output_path: Path = PROCESSED_DATA_DIR / "features.csv",
-    # -----------------------------------------
-):
-    # ---- REPLACE THIS WITH YOUR OWN CODE ----
-    logger.info("Generating features from dataset...")
-    for i in tqdm(range(10), total=10):
-        if i == 5:
-            logger.info("Something happened for iteration 5.")
-    logger.success("Features generation complete.")
-    # -----------------------------------------
+# generate features for the multitask mlp model and save them to specified directories
+def main(features_dir: Path = FEATURES_DIR, models_dir: Path = MODELS_DIR / "features"):
+    # call function from split.py
+    train, val, test = load_split()
+    # Load the colum groups from the train dataframe, picks out gene names so only expression values used
+    _, _, genes = column_groups(train)
+    dfs = dict(zip(SPLITS, (train, val, test)))
+    features_dir.mkdir(parents=True, exist_ok=True)
+    models_dir.mkdir(parents=True, exist_ok=True)
+
+    # Labels saved once; NaN stays NaN so the multi-task loss can mask missing labels (Beebe-Wang 2021)
+    labels = pd.concat([dfs[s][TARGETS].assign(split=s) for s in SPLITS])
+    labels.to_csv(features_dir / "labels.csv", index_label="sample")
+
+    # for each sample normalization option (f/t
+    for sample_norm in (False, True):
+        # create a suffix for the feature names based on whether sample normalization is applied
+        suffix = "_sw" if sample_norm else ""
+        # create a dictionary of dataframes for each split, containing only the selected genes
+        X = {s: dfs[s][genes] for s in SPLITS}
+        if sample_norm:
+            # applied to all ~16k genes before selection, as Zhang 2026 did
+            X = {s: sample_normalize(x) for s, x in X.items()}
+
+        # Ranking is fit on training tumors only (Zhang 2026 selected genes on the development set only)
+        top = rank_genes(X["train"], train)[:N_TOP]
+
+        # Per-gene z-score (fit on train) puts genes on one scale; it must come before PCA,
+        # or PCA would mostly capture the most highly expressed genes.
+        inputs = {
+            # all genes: our XGBoost baseline did best with all 16,056; Zhang 2026's models
+            # handled whole-transcriptome input (their MLP declined above 10k genes for SLNM)
+            "all": (genes, make_pipeline(StandardScaler())),
+            f"wilcoxon{N_TOP}": (top, make_pipeline(StandardScaler())),
+            f"pca{N_PCA}": (
+                genes,
+                make_pipeline(StandardScaler(), PCA(N_PCA, random_state=RANDOM_SEED)),
+            ),
+        }
+
+        # loop through each input item
+        for name, (cols, pipe) in inputs.items():
+            # add the sample normalization suffix to the name if applicable
+            name += suffix
+            # fit the pipeline on the training data for the selected columns
+            pipe.fit(X["train"][cols])
+            # transform the data for each split and store in a dictionary of arrays
+            arrays = {f"X_{s}": pipe.transform(X[s][cols]).astype("float32") for s in SPLITS}
+            names = [f"PC{i + 1}" for i in range(N_PCA)] if "pca" in name else list(cols)
+            # save the transformed arrays and feature names to a .npz file, and save the fitted pipeline and gene list to a .joblib file
+            np.savez(features_dir / f"{name}.npz", **arrays, features=np.array(names))
+            # save the fitted pipeline and gene list to a .joblib file for later use
+            joblib.dump({"genes": list(cols), "pipeline": pipe}, models_dir / f"{name}.joblib")
+
+            # log the number of features and, if PCA was used, the percentage of variance explained by the selected components
+            msg = f"{name}: {arrays['X_train'].shape[1]} features"
+            if "pca" in name:
+                msg += f", {pipe[-1].explained_variance_ratio_.sum():.1%} of variance explained"
+            logger.info(msg)
+
+    logger.success(f"Saved inputs to {features_dir}")
 
 
 if __name__ == "__main__":

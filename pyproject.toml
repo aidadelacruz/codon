@@ -26,6 +26,7 @@ dependencies = [
     "pip",
     "python-dotenv",
     "scikit-learn",
+    "torch>=2.15.0",
     "tqdm",
     "typer",
     "xgboost>=3.4.1",
