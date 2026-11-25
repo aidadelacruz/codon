@@ -88,6 +88,14 @@ train:
 	$(PYTHON_INTERPRETER) breast_cancer_mlp/modeling/train.py
 
 
+## Run the end-to-end XGBoost baseline and save validation metrics
+.PHONY: pipeline
+pipeline:
+	$(MAKE) data
+	$(MAKE) split
+	$(MAKE) train
+
+
 #################################################################################
 # Self Documenting Commands                                                     #
 #################################################################################

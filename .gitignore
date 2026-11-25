@@ -3,6 +3,7 @@
 !/data/**/
 !/data/splits/**/
 !/data/**/.gitkeep
+!/data/README.md
 
 # Trained models: too large for git, share them outside the repo
 /models/**
