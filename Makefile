@@ -96,6 +96,42 @@ pipeline:
 	$(MAKE) train
 
 
+## Train one multi-task MLP (defaults: pca500, seed 42; see train_mtl.py --help)
+.PHONY: train_mtl
+train_mtl:
+	$(PYTHON_INTERPRETER) breast_cancer_mlp/modeling/train_mtl.py
+
+
+## Sweep the multi-task MLP over settings and seeds (see sweep_mtl.py --help)
+.PHONY: sweep_mtl
+sweep_mtl:
+	$(PYTHON_INTERPRETER) breast_cancer_mlp/modeling/sweep_mtl.py
+
+
+## Score the best sweep settings on the held-out test set (run once, after the sweep)
+.PHONY: held_out_test_mtl
+held_out_test_mtl:
+	$(PYTHON_INTERPRETER) breast_cancer_mlp/modeling/held_out_test_mtl.py
+
+
+## Compare test results: MTL inputs (bootstrap CIs) and MTL vs XGBoost vs single-task MLP
+.PHONY: compare_test_mtl
+compare_test_mtl:
+	$(PYTHON_INTERPRETER) breast_cancer_mlp/modeling/compare_test_mtl.py
+
+
+## Survival analysis of model-pathology disagreement (Brueffer 2018), cross-fitted on GSE96058
+.PHONY: survival_analysis_mtl
+survival_analysis_mtl:
+	$(PYTHON_INTERPRETER) breast_cancer_mlp/modeling/survival_analysis_mtl.py
+
+
+## Integrated Gradients + GSEA on the cross-fitted models (run after survival_analysis_mtl)
+.PHONY: gene_analysis_mtl
+gene_analysis_mtl:
+	$(PYTHON_INTERPRETER) breast_cancer_mlp/modeling/gene_analysis_mtl.py
+
+
 #################################################################################
 # Self Documenting Commands                                                     #
 #################################################################################
