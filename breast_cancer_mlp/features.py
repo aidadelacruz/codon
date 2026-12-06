@@ -99,6 +99,49 @@ def rank_genes(X: pd.DataFrame, y: pd.DataFrame) -> list[str]:
     return order.index.tolist()
 
 
+def input_recipes(genes: list[str], top: list[str]) -> dict:
+    """{input name: (gene columns, unfitted pipeline)} for the three inputs, without "_sw".
+
+    Per-gene z-score (fit on train) puts genes on one scale; it must come before PCA,
+    or PCA would mostly capture the most highly expressed genes.
+    """
+    return {
+        # all genes: our XGBoost baseline did best with all 16,056; Zhang 2026's models
+        # handled whole-transcriptome input (their MLP declined above 10k genes for SLNM)
+        "all": (genes, make_pipeline(StandardScaler())),
+        f"wilcoxon{N_TOP}": (top, make_pipeline(StandardScaler())),
+        f"pca{N_PCA}": (
+            genes,
+            make_pipeline(StandardScaler(), PCA(N_PCA, random_state=RANDOM_SEED)),
+        ),
+    }
+
+
+def fit_input(name: str, X_fit: pd.DataFrame, y_fit: pd.DataFrame) -> dict:
+    """Fit one named input (e.g. "pca500_sw") on the given tumors, exactly as main() does.
+
+    For re-fitting the inputs inside cross-validation folds (survival_analysis_mtl.py), so
+    held-out tumors never influence gene ranking, scaling or PCA. X_fit holds the raw gene
+    columns. Returns {"genes", "pipeline", "sample_norm"}; apply it with transform_input.
+    """
+    sample_norm = name.endswith("_sw")
+    if sample_norm:
+        X_fit = sample_normalize(X_fit)
+    base = name.removesuffix("_sw")
+    # gene ranking is only needed (and slow) for the Wilcoxon input
+    top = rank_genes(X_fit, y_fit)[:N_TOP] if base.startswith("wilcoxon") else []
+    cols, pipe = input_recipes(list(X_fit.columns), top)[base]
+    pipe.fit(X_fit[cols])
+    return {"genes": list(cols), "pipeline": pipe, "sample_norm": sample_norm}
+
+
+def transform_input(fitted: dict, X: pd.DataFrame) -> np.ndarray:
+    """Apply a fit_input() result to raw gene columns -> float32 model input."""
+    if fitted["sample_norm"]:
+        X = sample_normalize(X)
+    return fitted["pipeline"].transform(X[fitted["genes"]]).astype("float32")
+
+
 # function to load features from the npz file and labels from the csv file
 def load_features(name: str, features_dir: Path = FEATURES_DIR) -> dict:
     """{split: (X, y)} for one input, e.g. "pca500" or "all_sw". y keeps NaN for missing labels."""
@@ -138,18 +181,7 @@ def main(features_dir: Path = FEATURES_DIR, models_dir: Path = MODELS_DIR / "fea
         # Ranking is fit on training tumors only (Zhang 2026 selected genes on the development set only)
         top = rank_genes(X["train"], train)[:N_TOP]
 
-        # Per-gene z-score (fit on train) puts genes on one scale; it must come before PCA,
-        # or PCA would mostly capture the most highly expressed genes.
-        inputs = {
-            # all genes: our XGBoost baseline did best with all 16,056; Zhang 2026's models
-            # handled whole-transcriptome input (their MLP declined above 10k genes for SLNM)
-            "all": (genes, make_pipeline(StandardScaler())),
-            f"wilcoxon{N_TOP}": (top, make_pipeline(StandardScaler())),
-            f"pca{N_PCA}": (
-                genes,
-                make_pipeline(StandardScaler(), PCA(N_PCA, random_state=RANDOM_SEED)),
-            ),
-        }
+        inputs = input_recipes(genes, top)
 
         # loop through each input item
         for name, (cols, pipe) in inputs.items():
