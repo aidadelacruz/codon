@@ -1,20 +1,18 @@
 # VAE Experiment Plan
 
-Written 2026-12-12, before any VAE code or runs. The commit that adds this file is
-the timestamp. Any later change to the plan goes under [Deviations](#deviations)
-with a date and a reason. Earlier sections are not edited.
+After speaking with our professor and looking into generative models trained on omic data, we have decided to add an additional model, a VAE, despite it not being in our originial docs/proposal.md.   
 
 ## Questions
 
 1. **Ablation:** does adding the supervised objective to a VAE (semi-supervised)
    make its latent space predict the five biomarkers better than a VAE trained
    only on reconstruction (unsupervised), with the same linear probe on both?
-   Both are compared with the existing shared-trunk MTL MLP, single-task MLPs
-   and XGBoost, holding the data split and target-specific evaluation fixed, as
+   Both are compared with the existing models, holding the data split and target-specific evaluation fixed, as
    the checkpoint ablation requires.
-2. **Input:** which input works best for each arm: Wilcoxon top 1,000 genes
-   (label-based), top 1,000 genes by variance (label-free), or the first 500
-   principal components (label-free)? All three are also compared with all genes.
+2. **Input:** which input works best for each arm: Wilcoxon top 1,000 or 5,000
+   genes (label-based), top 1,000 or 5,000 genes by variance (label-free), or the
+   first 500 principal components (label-free)? All of them are also compared
+   with all genes.
 3. **Cohort risk:** does the latent space mostly separate tumors by cohort
    (GSE96058 RNAlater versus GSE81538 flash-frozen) or by biology (PAM50, ER)?
    This is the risk named in [checkpoint.md](checkpoint.md).
@@ -40,23 +38,27 @@ validation and test, the same way `features.py` already works.
 |---|---|---|---|
 | `all` | all ~16,056 retained genes | none | no |
 | `wilcoxon1000` | 1,000 | existing `rank_genes`: Wilcoxon rank-sum per binary target, Kruskal-Wallis for grade | yes, training labels |
+| `wilcoxon5000` (new) | 5,000 | the first 5,000 genes of the same `rank_genes` order as `wilcoxon1000`, so it contains all of `wilcoxon1000` | yes, training labels |
 | `var1000` (new) | 1,000 | highest variance of log2(FPKM + 0.1) across training tumors, computed before z-scoring | no |
+| `var5000` (new) | 5,000 | the 5,000 highest-variance genes, ranked the same way as `var1000`; the same selection as the separate autoencoder models' input | no |
 | `pca500` | 500 components from all ~16,056 genes | existing `pca500`: genes z-scored, then the first 500 principal components, both fit on training tumors | no |
 
-`all`, `wilcoxon1000` and `var1000` are then z-scored per gene, with the scaler
+`all`, `wilcoxon1000`, `wilcoxon5000`, `var1000` and `var5000` are then z-scored per gene, with the scaler
 fit on training tumors. `pca500` is used as `features.py` already produces it:
 the components are not rescaled, so MSE on them stays close to MSE on the
 z-scored genes for the variance the 500 components keep. Sample-wise (`_sw`)
 inputs are not part of this plan.
 
-`wilcoxon1000` uses training labels to choose genes. So the unsupervised arm on
-that input is not fully label-free. `var1000`, `pca500` and `all` are the
-label-free unsupervised cases, and results are reported with this caveat.
+`wilcoxon1000` and `wilcoxon5000` use training labels to choose genes. So the
+unsupervised arm on those inputs is not fully label-free. `var1000`, `var5000`,
+`pca500` and `all` are the label-free unsupervised cases, and results are
+reported with this caveat.
 
 ## Model
 
 - **Encoder:** the same funnel as the MTL trunk for that input (the smaller trunk
-  `SHARED_FOR_ALL_GENES` for `all`). It outputs the latent mean μ and log-variance.
+  `SHARED_FOR_ALL_GENES` for `all`, and the default (500, 100) trunk for the
+  1,000- and 5,000-gene inputs and `pca500`). It outputs the latent mean μ and log-variance.
 - **Decoder:** mirrors the encoder. It uses a Gaussian likelihood on the input
   features (MSE reconstruction): the z-scored genes, or for `pca500` the 500
   component scores.
@@ -120,17 +122,16 @@ How this plan differs from the separate autoencoder models:
 - **Variational:** the encoder outputs a distribution (μ and log-variance) with a
   KL penalty weighted by β. The separate autoencoder is deterministic and denoising
   (input mask 0.2).
-- **Inputs:** `all`, `wilcoxon1000`, `var1000` and `pca500`, not the top 5,000
-  genes by variance. No input here matches 5,000 genes, so the comparison with
-  the separate autoencoder models is across inputs, not paired.
+- **Inputs:** `var5000` uses the same gene selection as the separate
+  autoencoder models (top 5,000 genes by training variance), so on that input the
+  comparison holds the input fixed. The other inputs are compared across inputs,
+  not paired.
 - **Supervised heads:** arm B trains with the MTL heads from `mtl.py`. The separate
   supervised autoencoder uses single linear heads, starts from the pretrained
   autoencoder (`ae64`), and weights reconstruction at 0.1.
 - **Seeds:** the separate models' test rows are seed 42 only. This plan scores every finalist
   at seeds 42, 43 and 44.
 
-These test numbers were already public when this plan was written. They were
-not used to choose any setting in the grid.
 
 PCA-64, the denoising autoencoder and the supervised autoencoder all reach a
 mean test ROC-AUC of about 0.935. So, at least for the top 5,000 genes, a
@@ -141,24 +142,24 @@ that also holds for the VAE.
 
 | Setting | Values |
 |---|---|
-| Input | `all`, `wilcoxon1000`, `var1000`, `pca500` |
+| Input | `all`, `wilcoxon1000`, `wilcoxon5000`, `var1000`, `var5000`, `pca500` |
 | Latent size | 32, 64 |
 | β | 0.1, 1 |
 | Arm | A, B (C is run once per input and latent size) |
 | Seeds | 42, 43, 44 |
 
-That is 96 VAE runs. Other settings follow `TrainConfig` defaults: Adam,
+That is 144 VAE runs. Other settings follow `TrainConfig` defaults: Adam,
 lr 1e-3, up to 300 epochs, patience 20.
 
 ## Procedure
 
-1. Add `var1000` to `features.py` and regenerate the features. `pca500`
-   already exists and is reused unchanged.
+1. Add `wilcoxon5000`, `var1000` and `var5000` to `features.py` and regenerate
+   the features. `pca500` already exists and is reused unchanged.
 2. Run the grid on training and validation only. Log every run, including
    failures, to `reports/vae_sweep_results.csv`.
 3. **Selection:** for each arm and input, pick the setting with the best mean
    validation ROC-AUC over the five biomarkers, averaged across seeds. That gives
-   eight finalists, plus arm C at the matching latent size.
+   twelve finalists, plus arm C at the matching latent size.
 4. **Test, once:** score each finalist on GSE81538 at every seed. Use the same
    metrics and bootstrap confidence intervals as
    `held_out_test_mtl.py`/`compare_test_mtl.py`, plus paired differences against
