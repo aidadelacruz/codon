@@ -114,10 +114,10 @@ held_out_test_mtl:
 	$(PYTHON_INTERPRETER) breast_cancer_mlp/modeling/held_out_test_mtl.py
 
 
-## Compare test results: MTL inputs (bootstrap CIs) and MTL vs XGBoost vs single-task MLP
-.PHONY: compare_test_mtl
-compare_test_mtl:
-	$(PYTHON_INTERPRETER) breast_cancer_mlp/modeling/compare_test_mtl.py
+## Compare test results: MTL inputs, MTL vs XGBoost / single-task MLP / VAE, and a table with the autoencoders
+.PHONY: compare_test_all_models
+compare_test_all_models:
+	$(PYTHON_INTERPRETER) breast_cancer_mlp/modeling/compare_test_all_models.py
 
 
 ## Survival analysis of model-pathology disagreement (Brueffer 2018), cross-fitted on GSE96058
