@@ -78,3 +78,13 @@ runs; the validation metric CSV contains the results for every sweep input.
 
 
 
+## Tabpfn Run log
+
+| Date | Run by | Model / input | Seed | Validation ROC-AUC: ER, PgR, HER2, Ki67, Grade | Device, time | Notes |
+|---|---|---|---:|---:|---|---|
+| 2026-12-07 | Brandon | wide-v2-5k; Wilcoxon top 1,000 | 42 | 0.9734, 0.9332, 0.9511, 0.8372, 0.8563 | MacBook Air, CPU; ~6.5 min per fit (Ki67 ~2.5 min) | Earlier script version: ROC-AUC only; saved as `reports/3.0_tabpfn_wide-v2-5k_wilcoxon1000_val.csv` |
+| 2026-12-07 | Brandon | Same | 43 | 0.9734, 0.9332, 0.9512, 0.8377, 0.8424 | Same | Same file |
+| 2026-12-07 | Brandon | Same | 44 | 0.9684, 0.9320, 0.9501, 0.8398, 0.8481 | Same; last fit finished 23:44 | Same file |
+| 2026-12-08 | Brandon | wide-v2-5k; Wilcoxon top 1,000, `_sw` | 42 | 0.9744, 0.9288, 0.9524, 0.8350, 0.8555 | Windows, RTX 2070 SUPER (8 GB); ~19 s per fit | Input ablation; `reports/4.0_tabpfn_wide-v2-5k_wilcoxon1000_sw_val.csv` (with per-tumor predictions and threshold metrics) |
+| 2026-12-08 | Brandon | Same | 43 | 0.9743, 0.9286, 0.9524, 0.8346, 0.8535 | Same | Same file |
+| 2026-12-08 | Brandon | Same | 44 | 0.9680, 0.9298, 0.9513, 0.8379, 0.8533 | Same; run 12:24-12:31 | Same file |

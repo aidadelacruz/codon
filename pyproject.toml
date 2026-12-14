@@ -42,6 +42,9 @@ dev = [
     "pytest",
     "ruff",
 ]
+tabpfn = [
+    "tabpfnwide>=0.4.1",
+]
 
 [tool.ruff]
 line-length = 99

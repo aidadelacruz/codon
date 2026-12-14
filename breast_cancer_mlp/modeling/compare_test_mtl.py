@@ -20,6 +20,8 @@ Inputs are the per-tumor test probabilities each model saved, 3 seeds per model:
     reports/mtl_test_predictions.csv          held_out_test_mtl.py
     reports/1.0_test_predictions.csv          notebook 1.0 (XGBoost finalists)
     reports/2.0_mlp_<target>_test_predictions.csv   notebooks 2.0 (single-task MLPs)
+    reports/4.0_tabpfn_<model>_<input>_test_predictions.csv   tabpfn_wide.py (TabPFN-Wide;
+        optional: left out with a warning until its one held-out run exists)
 
 Confidence intervals: 95% percentile bootstrap over test tumors (2,000 resamples), the same
 in both figures. The main uncertainty in a test score is which 405 tumors happened to be in
@@ -109,8 +111,15 @@ INPUT_STYLE = {
     "all": ("#eb6834", "s"),
     "all_sw": ("#1baf7a", "^"),
 }
-MODELS = ["MTL MLP", "XGBoost", "Single-task MLP"]
-MODEL_COLORS = {"MTL MLP": "#2a78d6", "XGBoost": "#eda100", "Single-task MLP": "#e87ba4"}
+MODELS = ["MTL MLP", "XGBoost", "Single-task MLP", "TabPFN-Wide"]
+# TabPFN-Wide takes the violet slot of the same palette (checked with the dataviz validator
+# alongside the other model colors); every model keeps its color in every figure.
+MODEL_COLORS = {
+    "MTL MLP": "#2a78d6",
+    "XGBoost": "#eda100",
+    "Single-task MLP": "#e87ba4",
+    "TabPFN-Wide": "#6a4ce2",
+}
 INK, INK_2, GRID, SURFACE = "#0b0b0b", "#52514e", "#e4e3df", "#fcfcfb"
 
 app = typer.Typer()
@@ -238,6 +247,20 @@ def load_single_task(directory: Path, labels: pd.DataFrame, gene_set: str) -> di
         for seed, per_target in per_seed(preds, labels, [t]).items():
             out.setdefault(seed, {}).update(per_target)
     return out
+
+
+def tabpfn_paths(model: str, top_input: str, directory: Path = REPORTS_DIR) -> tuple[Path, Path]:
+    """(predictions, saved metrics) written by tabpfn_wide.py --split test."""
+    stem = f"4.0_tabpfn_{model}_{top_input}_test"
+    return directory / f"{stem}_predictions.csv", directory / f"{stem}.csv"
+
+
+def load_tabpfn(path: Path, labels: pd.DataFrame) -> dict | None:
+    """{seed: {target: (y, probs)}} from tabpfn_wide.py's per-tumor test predictions."""
+    if not path.exists():
+        logger.warning(f"{path.name} not found: run tabpfn_wide.py --split test; TabPFN left out")
+        return None
+    return per_seed(pd.read_csv(path, index_col="sample"), labels)
 
 
 def check_reproduces(model: dict, saved: pd.DataFrame, name: str, tol: float) -> None:
@@ -431,7 +454,7 @@ def plot_baselines(
     handles, names = axes[0].get_legend_handles_labels()
     fig.legend(handles, names, loc="upper right", ncol=len(models), frameon=False, fontsize=9)
     fig.suptitle(
-        f"Held-out test set (GSE81538, n = 405): multi-task MLP vs XGBoost vs single-task MLP, "
+        f"Held-out test set (GSE81538, n = 405): {' vs '.join(models)}, "
         f"all on {gene_set}\nBars: mean over 3 seeds (value on top). Error bars: 95% bootstrap "
         f"CI over test tumors ({n_boot:,} resamples, the same draws for every model).",
         x=0.01, ha="left", color=INK, fontsize=11,
@@ -458,6 +481,9 @@ def main(
     single_task_dir: Annotated[
         Path, typer.Option(help="Folder with the 2.0_mlp_* test CSVs.")
     ] = REPORTS_DIR,
+    tabpfn_model: Annotated[
+        str, typer.Option(help="TabPFN checkpoint whose test run to include (same input).")
+    ] = "wide-v2-5k",
     features_dir: Path = FEATURES_DIR,
 ):
     if not predictions_path.exists():
@@ -494,6 +520,11 @@ def main(
             st_saved.append(df[df["gene_set"] == gene_set] if "gene_set" in df else df)
         check_reproduces(single, pd.concat(st_saved), "Single-task MLP", 1e-9)
         baselines["Single-task MLP"] = single
+    tabpfn_preds_path, tabpfn_results_path = tabpfn_paths(tabpfn_model, top_input)
+    tabpfn = load_tabpfn(tabpfn_preds_path, labels)
+    if tabpfn is not None:
+        check_reproduces(tabpfn, pd.read_csv(tabpfn_results_path), "TabPFN-Wide", 1e-9)
+        baselines["TabPFN-Wide"] = tabpfn
 
     # one bootstrap for everything, so every comparison is paired
     point, draws = bootstrap({**mtl, **baselines}, labels, n_boot, RANDOM_SEED)
