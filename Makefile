@@ -132,6 +132,30 @@ gene_analysis_mtl:
 	$(PYTHON_INTERPRETER) breast_cancer_mlp/modeling/gene_analysis_mtl.py
 
 
+## Train one VAE, or a PCA control with --arm C (defaults: wilcoxon1000, arm A; see train_vae.py --help)
+.PHONY: train_vae
+train_vae:
+	$(PYTHON_INTERPRETER) breast_cancer_mlp/modeling/train_vae.py
+
+
+## Sweep the VAE plan's grid: 144 VAE runs + 12 PCA controls, resumable (see sweep_vae.py --help)
+.PHONY: sweep_vae
+sweep_vae:
+	$(PYTHON_INTERPRETER) breast_cancer_mlp/modeling/sweep_vae.py
+
+
+## Score the VAE finalists on the held-out test set (run once, after sweep_vae)
+.PHONY: held_out_test_vae
+held_out_test_vae:
+	$(PYTHON_INTERPRETER) breast_cancer_mlp/modeling/held_out_test_vae.py
+
+
+## VAE latent space: cohort separability and t-SNE plots (run after held_out_test_vae)
+.PHONY: latent_analysis_vae
+latent_analysis_vae:
+	$(PYTHON_INTERPRETER) breast_cancer_mlp/modeling/latent_analysis_vae.py
+
+
 #################################################################################
 # Self Documenting Commands                                                     #
 #################################################################################

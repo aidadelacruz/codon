@@ -94,7 +94,7 @@ nested.
 
 Existing comparators are not rerun. Their numbers come from the current reports:
 the MTL MLP ([mtl_test_summary.csv](../reports/mtl_test_summary.csv),
-[mtl_test_vs_baselines.csv](../reports/mtl_test_vs_baselines.csv)), single-task
+[all_test_comparison.csv](../reports/all_test_comparison.csv)), single-task
 MLPs and XGBoost ([experiments/README.md](../experiments/README.md)), and
 the separate autoencoder models from notebooks 3.0 and 3.1 (below).
 
@@ -162,7 +162,7 @@ lr 1e-3, up to 300 epochs, patience 20.
    twelve finalists, plus arm C at the matching latent size.
 4. **Test, once:** score each finalist on GSE81538 at every seed. Use the same
    metrics and bootstrap confidence intervals as
-   `held_out_test_mtl.py`/`compare_test_mtl.py`, plus paired differences against
+   `held_out_test_mtl.py`/`compare_test_all_models.py`, plus paired differences against
    the MTL MLP.
 5. **Latent analysis**, on the selected models for each input:
    - Cohort separability: cross-validated ROC-AUC of a logistic regression that
@@ -206,4 +206,4 @@ documented experiment.
 
 ## Deviations
 
-None yet.
+- Change MLP head to a linear head to provide as a better comparison to the denoiser autoencoder
