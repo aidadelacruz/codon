@@ -8,8 +8,8 @@ Three figures (each skipped with a warning if its inputs are missing):
    Dots = mean over seeds 42/43/44, error bars = SD over seeds. Each model at the setting it
    selected on validation:
      XGBoost          1.0_gene_sweep_results.csv, Wilcoxon top 1,000 genes
-     Single-task MLP  2.0_mlp_er_val_results.csv (wilcoxon_1000) and the best setting, by mean
-                      validation ROC-AUC, of each 2.0_mlp_<target>_val_grid.csv
+     Single-task MLP  the best setting, by mean validation ROC-AUC, of each
+                      2.0_mlp_<target>_val_grid.csv
      MTL MLP          mtl_sweep_results.csv at the top row of mtl_sweep_summary.csv
      Supervised AE    3.1_sae_experiments.csv, the fine-tuned run logged in experiments/README.md
      TabPFN-Wide      4.0_tabpfn_wide-v2-5k_wilcoxon1000_val.csv (or the earlier 3.0_ name)
@@ -83,9 +83,8 @@ def val_xgboost(reports: Path) -> pd.DataFrame:
 
 
 def val_single_task(reports: Path) -> pd.DataFrame:
-    er = pd.read_csv(reports / "2.0_mlp_er_val_results.csv")
-    parts = [long_rows("Single-task MLP", er[er["gene_set"] == "wilcoxon_1000"])]
-    for t in ["pgr", "her2", "ki67", "grade"]:
+    parts = []
+    for t in ["er", "pgr", "her2", "ki67", "grade"]:
         grid = pd.read_csv(reports / f"2.0_mlp_{t}_val_grid.csv")
         best = grid.groupby(MLP_SETTING)["roc_auc"].mean().idxmax()
         chosen = grid[(grid[MLP_SETTING] == pd.Series(best, index=MLP_SETTING)).all(axis=1)]

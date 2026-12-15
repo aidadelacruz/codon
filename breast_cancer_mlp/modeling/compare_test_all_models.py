@@ -143,9 +143,9 @@ TABLE_MODELS = [
 # notebook 1.0 / 2.0 names for the same gene sets
 BASELINE_GENE_SET = {"wilcoxon1000": "wilcoxon_1000", "all": "all_16056"}
 # single-task MLP files (2.0 notebooks): saved metrics and per-tumor predictions per target.
-# ER's files also hold an all-genes run (gene_set column); the others are wilcoxon_1000 only.
+# All five use the shared MD-AD template and the wilcoxon_1000 genes only.
 SINGLE_TASK_RESULTS = {
-    "er": "2.0_mlp_er_test_results.csv",
+    "er": "2.0_mlp_er_test.csv",
     "pgr": "2.0_mlp_pgr_test.csv",
     "her2": "2.0_mlp_her2_test.csv",
     "ki67": "2.0_mlp_ki67_test.csv",
