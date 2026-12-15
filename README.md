@@ -129,7 +129,17 @@ You don't need to activate the environment. Put `uv run` in front of commands, s
 
 ### Clean-clone reproducibility check
 
-- **Status:** Pending final teammate verification on a clean clone after Steps 1–3 wrap-up (`TODO: record verifier, date, commit, and command status after running clean clone check`).
+- **Status:** Verified on a clean clone (`main` commit `50a237a`, `2026-12-15`).
+- **Who:** Angel Torres ([@Awesome-Angel715](https://github.com/Awesome-Angel715)) — member who did not write the `XGBoost`, `VAE`, or `TabPFN-Wide` training code.
+- **When:** `2026-12-15` (`16:35–17:29 EST`) on Linux (`x86_64`, `uv` locked environment, NVIDIA RTX 4070 CUDA + CPU), cloning `https://github.com/ccny-csci1910/codon.git` fresh into `~/Documents/Reproduce Run Proof/codon`.
+- **Commands executed:** `make setup` -> `make check` (`32/32` pytest pass) -> `make data && make split && make features` -> `make train` -> `uv run jupyter nbconvert --to notebook --execute --inplace notebooks/1.0-model-xgboost.ipynb` -> `make held_out_test_vae` (retrained all 18 VAE finalists x 3 seeds + Arm C PCA controls from scratch) -> `make compare_test_all_models` (paired 2,000-resample bootstrap check).
+- **Difference observed vs. committed Main Results table (`50a237a`, held-out GSE81538 `n = 405`):**
+  - **XGBoost (`wilcoxon1000`, 3 seeds):** `ROC-AUC` `0.9392 -> 0.9409` (`+0.0017`), `PR-AUC` `0.9003 -> 0.9027` (`+0.0024`), `Balanced Acc` `0.7807 -> 0.7817` (`+0.0009`), `Macro-F1` `0.7843 -> 0.7861` (`+0.0017`).
+  - **VAE + probe (`Arm A, wilcoxon1000`, 3 seeds):** `ROC-AUC` `0.9234 -> 0.9262` (`+0.0027`), `PR-AUC` `0.8762 -> 0.8755` (`-0.0007`), `Balanced Acc` `0.8089 -> 0.8039` (`-0.0050`), `Macro-F1` `0.7817 -> 0.7794` (`-0.0024`).
+  - **Supervised VAE (`mtl-mlp` head, `Arm B, wilcoxon1000`, 3 seeds):** `ROC-AUC` `0.9002 -> 0.8974` (`-0.0028`), `PR-AUC` `0.8535 -> 0.8522` (`-0.0013`), `Balanced Acc` `0.8011 -> 0.7982` (`-0.0030`), `Macro-F1` `0.8085 -> 0.8058` (`-0.0027`).
+  - **Supervised VAE (`linear` heads, `Arm Blinear, wilcoxon1000`, 3 seeds):** `ROC-AUC` `0.8940 -> 0.8943` (`+0.0003`), `PR-AUC` `0.8522 -> 0.8472` (`-0.0051`), `Balanced Acc` `0.7871 -> 0.7990` (`+0.0119`), `Macro-F1` `0.8005 -> 0.8074` (`+0.0069`).
+  - **PCA-64 (`var5000`) & PCA-32 (`wilcoxon1000`) deterministic controls:** `0.000000` `ROC-AUC` difference (`0.935243` and `0.937004` reproduced identically).
+  - **Takeaway:** All reproduced rankings and paired bootstrap conclusions match within `±0.003` ROC-AUC (`<= 0.012` across thresholded metrics from cross-GPU non-determinism on retrained VAEs and CPU floating-point ordering in XGBoost). Note: scripts using pre-committed sweep CSVs (`sweep_mtl.py`, `sweep_vae.py`, `1.0` sweep cell, `tabpfn_wide.py`) skip already-saved grid rows by design unless reset/passed `--fresh`.
 
 ## Common commands
 
