@@ -1,6 +1,6 @@
 """Slide- and report-sized figures comparing every model, built from the CSVs each model saves.
 
-    uv run python breast_cancer_mlp/comparison_plots.py
+    uv run python breast_cancer_mlp/modeling/comparison_plots.py
 
 Three figures (each skipped with a warning if its inputs are missing):
 
@@ -16,13 +16,13 @@ Three figures (each skipped with a warning if its inputs are missing):
    Writes reports/model_comparison_val.csv (the table behind the figure).
 
 2. Test ROC-AUC (GSE81538, n = 405): dots = mean over 3 seeds, error bars = 95% bootstrap CI
-   over test tumors. From compare_test_mtl.py's reports/mtl_test_vs_baselines.csv.
+   over test tumors. From compare_test_all_models.py's reports/all_test_comparison.csv.
 
 3. Difference from XGBoost on the test set: each model minus XGBoost, with the paired 95%
-   bootstrap CI from reports/mtl_test_vs_baselines_differences.csv. A CI that crosses 0 means
+   bootstrap CI from reports/all_test_comparison_differences.csv. A CI that crosses 0 means
    no clear difference on these 405 tumors. Filled dot = CI excludes 0.
 
-Figures go to reports/figures/model_comparison_*.png. Colors follow compare_test_mtl.py's
+Figures go to reports/figures/model_comparison_*.png. Colors follow compare_test_all_models.py's
 MODEL_COLORS (one fixed color per model everywhere); marker shapes repeat the identity so the
 figures read without color.
 
@@ -44,7 +44,7 @@ TARGET_LABELS = {"er": "ER", "pgr": "PgR", "her2": "HER2", "ki67": "Ki67", "grad
                  "mean": "Mean of 5"}  # fmt: skip
 SEEDS = (42, 43, 44)
 
-# Baselines first, then the deep models. Colors: the same values as compare_test_mtl.py's
+# Baselines first, then the deep models. Colors: the same values as compare_test_all_models.py's
 # MODEL_COLORS plus aqua for the autoencoder, validated together (dataviz validate_palette.js,
 # light mode: all hard checks pass; contrast WARN for the lighter hues, hence the shapes and
 # the values table).
@@ -248,7 +248,8 @@ def differences_vs_xgboost(diffs: pd.DataFrame) -> pd.DataFrame:
     flipped = flipped.assign(
         difference=-flipped["difference"], ci_low=-flipped["ci_high"], ci_high=-flipped["ci_low"]
     )
-    return pd.concat([a_first, flipped])
+    out = pd.concat([a_first, flipped])
+    return out[out["model"].isin(MODEL_ORDER)]
 
 
 @app.command()
@@ -269,20 +270,20 @@ def main(reports: Path = REPORTS_DIR, figures: Path = FIGURES_DIR):
     )  # fmt: skip
     logger.info("saved model_comparison_val_auc.png and model_comparison_val.csv")
 
-    # 2 and 3. test set, from compare_test_mtl.py's paired bootstrap
-    test_path = reports / "mtl_test_vs_baselines.csv"
-    diff_path = reports / "mtl_test_vs_baselines_differences.csv"
+    # 2 and 3. test set, from compare_test_all_models.py's paired bootstrap
+    test_path = reports / "all_test_comparison.csv"
+    diff_path = reports / "all_test_comparison_differences.csv"
     if not (test_path.exists() and diff_path.exists()):
-        logger.warning("run compare_test_mtl.py first: test figures skipped")
+        logger.warning("run compare_test_all_models.py first: test figures skipped")
         return
     test = pd.read_csv(test_path)
-    test = test[test["metric"] == "roc_auc"]
+    test = test[(test["metric"] == "roc_auc") & (test["model"].isin(MODEL_ORDER))]
     dot_plot(
         test, "ci_low", "ci_high",
         "Held-out test ROC-AUC by biomarker (GSE81538, n = 405)",
         "Dots: mean over 3 seeds; error bars: 95% bootstrap CI over test tumors (2,000 "
         "resamples, the same draws for every model). All models on the Wilcoxon top-1,000 "
-        "genes. Overlapping bars do not settle a comparison: see the paired differences.",
+        "genes (Supervised AE saved 1-seed metrics only: see test_comparison_table.md).",
         figures / "model_comparison_test_auc.png",
     )  # fmt: skip
     forest_plot(differences_vs_xgboost(pd.read_csv(diff_path)),

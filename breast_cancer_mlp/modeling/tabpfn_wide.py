@@ -9,7 +9,7 @@ There is no training loop. For each biomarker, the labeled GSE96058 training tum
 queries. The network's weights stay frozen; the only things we choose are the checkpoint, the
 input representation and the context.
 
-Decisions (docs/tabpfn_wide.md, section 7):
+Decisions (docs/decisions.md, section 7):
 - One model per biomarker. TabPFN predicts one target at a time, so missing labels are handled by
   leaving those tumors out of that target's context, never by imputing them.
 - Inputs come from features.py unchanged (gene ranking and z-scoring fit on training tumors only),
@@ -24,10 +24,10 @@ Outputs (both rewritten after every fit, so an interrupted run keeps what finish
 the same command skips the (target, seed) pairs already saved):
     reports/4.0_tabpfn_<model>_<features>_<split>.csv              one row per (target, seed)
     reports/4.0_tabpfn_<model>_<features>_<split>_predictions.csv  per-tumor probabilities, in
-        the layout compare_test_mtl.py reads (as 1.0_test_predictions.csv):
+        the layout compare_test_all_models.py reads (as 1.0_test_predictions.csv):
         sample, er, pgr, her2, ki67, grade_1, grade_2, grade_3, model, features, seed
 
-Metrics match compare_test_mtl.py: binary targets use threshold 0.5; grade uses the argmax class
+Metrics match compare_test_all_models.py: binary targets use threshold 0.5; grade uses the argmax class
 and one-vs-rest macro ROC-AUC; for grade, sensitivity is mean recall and specificity the mean
 one-vs-rest specificity.
 
@@ -92,7 +92,7 @@ def score(y_true: np.ndarray, proba: np.ndarray, classes: np.ndarray) -> float:
 
 
 def class_metrics(y: np.ndarray, pred: np.ndarray, classes: list[int]) -> dict:
-    """Balanced accuracy, macro F1, sensitivity and specificity, as in compare_test_mtl.py."""
+    """Balanced accuracy, macro F1, sensitivity and specificity, as in compare_test_all_models.py."""
     # `pred` is a hard class per tumor (binary: probability >= 0.5; grade: most probable
     # class), so unlike ROC-AUC these metrics depend on the cutoff.
     recall, spec, f1 = [], [], []

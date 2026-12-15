@@ -115,3 +115,36 @@ ROC-AUC on GSE81538 (n=405). The autoencoder row is the saved `ae64` model (seed
 | 2026-12-08 | Brandon | wide-v2-5k; Wilcoxon top 1,000, `_sw` | 42 | 0.9744, 0.9288, 0.9524, 0.8350, 0.8555 | Windows, RTX 2070 SUPER (8 GB); ~19 s per fit | Input ablation; `reports/4.0_tabpfn_wide-v2-5k_wilcoxon1000_sw_val.csv` (with per-tumor predictions and threshold metrics) |
 | 2026-12-08 | Brandon | Same | 43 | 0.9743, 0.9286, 0.9524, 0.8346, 0.8535 | Same | Same file |
 | 2026-12-08 | Brandon | Same | 44 | 0.9680, 0.9298, 0.9513, 0.8379, 0.8533 | Same; run 12:24-12:31 | Same file |
+| Held-out test | Brandon | wide-v2-5k; Wilcoxon top 1,000 (GSE81538, `n=405`) | 42 | 0.9780, 0.9619, 0.9699, 0.9102, 0.8778 | Frozen weights; context = GSE96058 train | Saved as `reports/4.0_tabpfn_wide-v2-5k_wilcoxon1000_test.csv` (mean 5-target ROC-AUC `0.9396`) |
+| Held-out test | Brandon | Same | 43 | 0.9781, 0.9619, 0.9700, 0.9101, 0.8717 | Same | Mean `0.9384` |
+| Held-out test | Brandon | Same | 44 | 0.9783, 0.9672, 0.9666, 0.9118, 0.8752 | Same | Mean `0.9398` (3-seed mean `0.9393 ± 0.0008`; `TabPFN-Wide v2` ablation not yet run, requires `--group tabpfn`) |
+
+## Multi-Task MLP (`sweep_mtl.py`, `held_out_test_mtl.py`, `survival_analysis_mtl.py`)
+
+Full factorial sweep over 6 feature sets (`all`, `all_sw`, `wilcoxon1000`, `wilcoxon1000_sw`, `pca500`, `pca500_sw`), 2 Grade heads (`ordinal` CORAL, `softmax`), `pam50` in `{False, True}`, `dropout` in `{0.1, 0.3}`, and `lr` in `{0.0001, 0.001}` across seeds `42, 43, 44` (`288` validation fits; `reports/mtl_sweep_results.csv`, `reports/mtl_sweep_summary.csv`).
+
+| Stage | Setting | Input | Seeds | Mean 5-target ROC-AUC ± SD | Mean Balanced Acc ± SD | Notes |
+|---|---|---|---:|---:|---:|---|
+| Validation | `wilcoxon1000_ordinal_do0.1_lr0.001` | `wilcoxon1000` | 3 | 0.8943 ± 0.0013 | 0.8123 ± 0.0036 | Top val setting (`all_test_comparison` MTL finalist) |
+| Validation | `all_sw_ordinal_do0.3_lr0.001` | `all_sw` | 3 | 0.8939 ± 0.0018 | 0.8045 ± 0.0106 | Top `all_sw` setting |
+| Validation | `wilcoxon1000_softmax_do0.1_lr0.0001` | `wilcoxon1000` | 3 | 0.8936 ± 0.0009 | 0.8328 ± 0.0025 | Avoids Grade-2 ordinal collapse |
+| Validation | `all_softmax_do0.3_lr0.001` | `all` | 3 | 0.8934 ± 0.0037 | 0.8159 ± 0.0067 | Top `all` setting (strongest test performer) |
+| Held-out test | `all_softmax_do0.3_lr0.001` | `all` | 3 | **0.9201 ± 0.0041** | **0.8287 ± 0.0044** | Macro-F1 `0.8247 ± 0.0048`; ER `0.9827`, Grade `0.8881` |
+| Held-out test | `all_sw_ordinal_do0.3_lr0.001` | `all_sw` | 3 | 0.9119 ± 0.0045 | 0.8023 ± 0.0039 | Macro-F1 `0.7794 ± 0.0185` |
+| Held-out test | `wilcoxon1000_ordinal_do0.1_lr0.001` | `wilcoxon1000` | 3 | 0.9100 ± 0.0042 | 0.8141 ± 0.0043 | Grade macro-F1 `0.4117` from CORAL Grade-2 collapse |
+
+- **Clinical disagreement survival (`survival_analysis_mtl.py`, 5-fold cross-fit on GSE96058 OS):** Hormone-positive endocrine-only disagreement unadjusted HR = `2.73` (`p = 9.9e-5`) for `wilcoxon1000_ordinal` and `2.78` (`p = 7.0e-4`) for `all_softmax`; Grade disagreement (`all`, `n = 2,028`) HR = `1.96` (`p = 3.1e-5`) and `2.14` (`p = 2.0e-5`), respectively (`reports/mtl_survival_results_*.csv`).
+- **Representation probes, IG sanity checks, Grade-2 collapse debugging, and PR-AUC / shift ablations:** logged in detail in [reports/experiments.md](../reports/experiments.md).
+
+## Variational Autoencoder (`sweep_vae.py`, `held_out_test_vae.py`, `latent_analysis_vae.py`)
+
+Evaluated across `6` gene representations (`all`, `pca500`, `var1000`, `var5000`, `wilcoxon1000`, `wilcoxon5000`), latent dimensions `z in {32, 64}`, `beta in {0.1, 1.0}`, and seeds `42, 43, 44` (`336` fits = `1,140` target rows in `reports/vae_sweep_results.csv`, including `12` deterministic PCA `Arm C` controls). Held-out test (`reports/vae_test_results.csv`) evaluates all 18 finalists + matching PCA controls on GSE81538 (`n = 405`).
+
+| Arm | Selected `wilcoxon1000` Config | Val Mean ROC-AUC ± SD | Test Mean ROC-AUC | Test Balanced Acc | Test Macro-F1 | Notes |
+|---|---|---:|---:|---:|---:|---|
+| `Arm C` (PCA control) | `pca_z32` / `pca_z64` | `0.8996` / `0.9061` | — | — | — | `VAE-A wilcoxon1000` trails `PCA-32` by `-0.0136` ROC-AUC on test |
+| `Arm A` (unsupervised VAE + probe) | `z=32, beta=1.0` | `0.8899 ± 0.0009` | **0.9234** | **0.8089** | 0.7817 | Beats `Arm B` (`+0.0233`), `Arm Blinear` (`+0.0295`), & `MTL wilcoxon1000` (`+0.0134`, 95% CI excludes 0) |
+| `Arm B` (supervised `mtl-mlp` head + probe) | `z=32, beta=1.0` | `0.8935 ± 0.0007` | 0.9002 | 0.8011 | **0.8085** | Peaks across inputs on `var5000` (`0.9225` test ROC-AUC) |
+| `Arm Blinear` (supervised `linear` heads + probe) | `z=64, beta=1.0` | `0.8928 ± 0.0023` | 0.8940 | 0.7871 | 0.8005 | Added after initial test run to isolate head nonlinearity (`docs/vae_experiment_plan.md`) |
+
+- **Cohort separability (`reports/vae_cohort_separability_summary.csv`):** Latent linear probes distinguish cohorts at `0.919–0.937` AUC on `wilcoxon1000` (PCA-64: `0.990`), vs `0.659–0.708` on `var1000` and `0.717–0.778` on `var5000`. See [reports/experiments.md](../reports/experiments.md) for full details.
