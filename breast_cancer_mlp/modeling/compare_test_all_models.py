@@ -13,7 +13,7 @@ specificity, per biomarker (ER, PgR, HER2, Ki67, grade).
    validation setting.
 
 2. Model comparison (bar chart, all_test_comparison.png): the top MTL input against XGBoost (notebook 1.0), the five
-   single-task MLPs (2.0 notebooks) and the three VAE models (held_out_test_vae.py): the
+   single-task MLPs (2.0 notebooks), TabPFN-Wide (tabpfn_wide.py), and the VAE models (held_out_test_vae.py): the
    unsupervised VAE  + linear probe, the supervised VAE (mtl-mlp head) + linear probe,
    and the supervised VAE (linear heads) + linear probe , unsupervised AE, supervised AE + probe, and PCA-64 + probe.
   The wilcoxon1000 MTL is the one shown in the bar chart. It ranked first on validation by a margin smaller than the seed variation, and it matches the genes the XGBoost and single-task baselines used.
@@ -30,6 +30,7 @@ Inputs are the per-tumor test probabilities each model saved, 3 seeds per model:
     reports/mtl_test_predictions.csv          held_out_test_mtl.py
     reports/1.0_test_predictions.csv          notebook 1.0 (XGBoost finalists)
     reports/2.0_mlp_<target>_test_predictions.csv   notebooks 2.0 (single-task MLPs)
+    reports/4.0_tabpfn_<model>_<input>_test_predictions.csv   tabpfn_wide.py (TabPFN-Wide)
     reports/vae_test_predictions.csv          held_out_test_vae.py (VAE finalists)
 and the saved test metrics of the separate autoencoder models (table only):
     reports/3.0_ae_linear_probe.csv           notebook 3.0
@@ -136,6 +137,7 @@ TABLE_MODELS = [
     "MTL MLP",
     *SEPARATE_AE,
     *VAE_MODELS.values(),
+    "TabPFN-Wide",
 ]
 
 # notebook 1.0 / 2.0 names for the same gene sets
@@ -169,6 +171,7 @@ MODELS = [
     "Supervised VAE (linear heads) + probe",
     "AE + probe",
     "VAE + probe",
+    "TabPFN-Wide",
 ]
 # Colors follow the entity (the first five unchanged from earlier figures). Slots 6-8 of the
 # reference palette were placed so that every pair of neighbouring bars passes
@@ -176,7 +179,9 @@ MODELS = [
 # on every bar are the required secondary encoding). The 9th model goes past the 8-slot
 # palette: brown #9c5b16 passes with its neighbours (and stays >= 14.8 normal-vision Delta E
 # from every other bar), but under CVD it is close to the green and red bars, so its bars
-# also carry a hatch (HATCHES): identity never rests on color alone.
+# also carry a hatch (HATCHES): identity never rests on color alone. TabPFN-Wide keeps its
+# violet (#6a4ce2) from comparison_plots.py and adds an opposite hatch so it stays distinct
+# from AE + probe (#6250d6).
 MODEL_COLORS = {
     "XGBoost": "#eda100",
     "Single-task MLP": "#e87ba4",
@@ -187,8 +192,12 @@ MODEL_COLORS = {
     "Supervised VAE (linear heads) + probe": "#9c5b16",
     "AE + probe": "#6250d6",
     "VAE + probe": "#eb6834",
+    "TabPFN-Wide": "#6a4ce2",
 }
-HATCHES = {"Supervised VAE (linear heads) + probe": "///"}
+HATCHES = {
+    "Supervised VAE (linear heads) + probe": "///",
+    "TabPFN-Wide": "\\\\\\",
+}
 # separate autoencoder files: chart metric -> column (grade has no saved specificity)
 SEPARATE_AE_COLUMNS = {
     "roc_auc": "roc_auc",
@@ -320,6 +329,20 @@ def load_single_task(directory: Path, labels: pd.DataFrame, gene_set: str) -> di
         for seed, per_target in per_seed(preds, labels, [t]).items():
             out.setdefault(seed, {}).update(per_target)
     return out
+
+
+def tabpfn_paths(model: str, top_input: str, directory: Path = REPORTS_DIR) -> tuple[Path, Path]:
+    """(predictions, saved metrics) written by tabpfn_wide.py --split test."""
+    stem = f"4.0_tabpfn_{model}_{top_input}_test"
+    return directory / f"{stem}_predictions.csv", directory / f"{stem}.csv"
+
+
+def load_tabpfn(path: Path, labels: pd.DataFrame) -> dict | None:
+    """{seed: {target: (y, probs)}} from tabpfn_wide.py's per-tumor test predictions."""
+    if not path.exists():
+        logger.warning(f"{path.name} not found: run tabpfn_wide.py --split test; TabPFN left out")
+        return None
+    return per_seed(pd.read_csv(path, index_col="sample"), labels)
 
 
 def load_vae(
@@ -674,6 +697,9 @@ def main(
     single_task_dir: Annotated[
         Path, typer.Option(help="Folder with the 2.0_mlp_* test CSVs.")
     ] = REPORTS_DIR,
+    tabpfn_model: Annotated[
+        str, typer.Option(help="TabPFN checkpoint whose test run to include (same input).")
+    ] = "wide-v2-5k",
     vae_predictions_path: Path = VAE_PREDICTIONS_PATH,
     vae_results_path: Path = VAE_RESULTS_PATH,
     separate_ae_dir: Annotated[
@@ -715,6 +741,11 @@ def main(
             st_saved.append(df[df["gene_set"] == gene_set] if "gene_set" in df else df)
         check_reproduces(single, pd.concat(st_saved), "Single-task MLP", 1e-9)
         baselines["Single-task MLP"] = single
+    tabpfn_preds_path, tabpfn_results_path = tabpfn_paths(tabpfn_model, top_input)
+    tabpfn = load_tabpfn(tabpfn_preds_path, labels)
+    if tabpfn is not None:
+        check_reproduces(tabpfn, pd.read_csv(tabpfn_results_path), "TabPFN-Wide", 1e-9)
+        baselines["TabPFN-Wide"] = tabpfn
     vae_input = vae_input or top_input
     baselines.update(load_vae(vae_predictions_path, vae_results_path, labels, vae_input))
 
@@ -736,11 +767,15 @@ def main(
     chart = pd.concat([table, separate_ae.assign(ci_low=np.nan, ci_high=np.nan)])
     models = [m for m in MODELS if m in set(chart["model"])]
     has_vae = any(v in baselines for v in VAE_MODELS.values())
-    inputs_note = (
-        f"MLPs, XGBoost and VAEs on {top_input}"
-        if not has_vae or vae_input == top_input
-        else f"VAEs on {vae_input}, MLPs and XGBoost on {top_input}"
+    top_group = (
+        "MLPs, XGBoost and TabPFN-Wide" if "TabPFN-Wide" in baselines else "MLPs and XGBoost"
     )
+    if not has_vae:
+        inputs_note = f"{top_group} on {top_input}"
+    elif vae_input == top_input:
+        inputs_note = f"{top_group} and VAEs on {top_input}"
+    else:
+        inputs_note = f"VAEs on {vae_input}, {top_group} on {top_input}"
     plot_baselines(chart, models, inputs_note, n_boot, BASELINES_FIGURE_PATH)
     logger.success(f"saved {INPUTS_FIGURE_PATH.name} and {BASELINES_FIGURE_PATH.name}")
 
