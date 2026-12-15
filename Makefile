@@ -114,10 +114,10 @@ held_out_test_mtl:
 	$(PYTHON_INTERPRETER) breast_cancer_mlp/modeling/held_out_test_mtl.py
 
 
-## Compare test results: MTL inputs (bootstrap CIs) and MTL vs XGBoost vs single-task MLP
-.PHONY: compare_test_mtl
-compare_test_mtl:
-	$(PYTHON_INTERPRETER) breast_cancer_mlp/modeling/compare_test_mtl.py
+## Compare test results: MTL inputs, MTL vs XGBoost / single-task MLP / VAE, and a table with the autoencoders
+.PHONY: compare_test_all_models
+compare_test_all_models:
+	$(PYTHON_INTERPRETER) breast_cancer_mlp/modeling/compare_test_all_models.py
 
 
 ## Survival analysis of model-pathology disagreement (Brueffer 2018), cross-fitted on GSE96058
@@ -130,6 +130,30 @@ survival_analysis_mtl:
 .PHONY: gene_analysis_mtl
 gene_analysis_mtl:
 	$(PYTHON_INTERPRETER) breast_cancer_mlp/modeling/gene_analysis_mtl.py
+
+
+## Train one VAE, or a PCA control with --arm C (defaults: wilcoxon1000, arm A; see train_vae.py --help)
+.PHONY: train_vae
+train_vae:
+	$(PYTHON_INTERPRETER) breast_cancer_mlp/modeling/train_vae.py
+
+
+## Sweep the VAE plan's grid: 144 VAE runs + 12 PCA controls, resumable (see sweep_vae.py --help)
+.PHONY: sweep_vae
+sweep_vae:
+	$(PYTHON_INTERPRETER) breast_cancer_mlp/modeling/sweep_vae.py
+
+
+## Score the VAE finalists on the held-out test set (run once, after sweep_vae)
+.PHONY: held_out_test_vae
+held_out_test_vae:
+	$(PYTHON_INTERPRETER) breast_cancer_mlp/modeling/held_out_test_vae.py
+
+
+## VAE latent space: cohort separability and t-SNE plots (run after held_out_test_vae)
+.PHONY: latent_analysis_vae
+latent_analysis_vae:
+	$(PYTHON_INTERPRETER) breast_cancer_mlp/modeling/latent_analysis_vae.py
 
 
 #################################################################################
