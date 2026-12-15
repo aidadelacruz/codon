@@ -1,7 +1,9 @@
 """Compare every model scored on the held-out test set (GSE81538, 405 tumors).
 
-    make compare_test_mtl            # after held_out_test_mtl.py and notebooks 1.0 / 2.0
-    uv run python breast_cancer_mlp/modeling/compare_test_mtl.py --top-input wilcoxon1000
+    make compare_test_all_models            # after held_out_test_mtl.py and notebooks 1.0 / 2.0
+    uv run python breast_cancer_mlp/modeling/compare_test_all_models.py --top-input wilcoxon1000
+
+The purpose of this script is to compare the perfomance of all models on the held out test set.
 
 Two figures, five metrics each: test ROC-AUC, balanced accuracy, macro F1, sensitivity and
 specificity, per biomarker (ER, PgR, HER2, Ki67, grade).
@@ -10,18 +12,30 @@ specificity, per biomarker (ER, PgR, HER2, Ki67, grade).
    in reports/mtl_test_predictions.csv (all, all_sw, wilcoxon1000), each at its best
    validation setting.
 
-2. MTL vs XGBoost vs single-task MLP (bar chart): the top MTL input against XGBoost
-   (notebook 1.0) and the five single-task MLPs (2.0 notebooks) on the same gene set. The
-   default is wilcoxon1000: it was the MTL input chosen on validation, and the single-task
-   MLPs only used the Wilcoxon top-1,000 genes, so all three models see the same genes.
-   Every bar is labelled with its value.
+2. Model comparison (bar chart, all_test_comparison.png): the top MTL input against XGBoost (notebook 1.0), the five
+   single-task MLPs (2.0 notebooks), TabPFN-Wide (tabpfn_wide.py), and the VAE models (held_out_test_vae.py): the
+   unsupervised VAE  + linear probe, the supervised VAE (mtl-mlp head) + linear probe,
+   and the supervised VAE (linear heads) + linear probe , unsupervised AE, supervised AE + probe, and PCA-64 + probe.
+  The wilcoxon1000 MTL is the one shown in the bar chart. It ranked first on validation by a margin smaller than the seed variation, and it matches the genes the XGBoost and single-task baselines used.
+The VAEs and autoencoders use the 5,000 most variable genes.
+*NOTE: The separate autoencoder models saved metrics only (one seed, no per-tumor predictions),so their values are point estimates with no CI and are not in the paired differences.
+
+3. Comparison table (all five metrics, per biomarker and their mean): Same data displayed in all_test_comparison.png,
+but in table form for reports and more precise comparison.
+   The separate autoencoder models saved metrics only (one seed, no per-tumor predictions),
+   so their values are point estimates with no CI and are not in the paired differences.
+   They use the top-5,000 variance genes (the same genes, in the same order, as var5000).
 
 Inputs are the per-tumor test probabilities each model saved, 3 seeds per model:
     reports/mtl_test_predictions.csv          held_out_test_mtl.py
     reports/1.0_test_predictions.csv          notebook 1.0 (XGBoost finalists)
     reports/2.0_mlp_<target>_test_predictions.csv   notebooks 2.0 (single-task MLPs)
-    reports/4.0_tabpfn_<model>_<input>_test_predictions.csv   tabpfn_wide.py (TabPFN-Wide;
-        optional: left out with a warning until its one held-out run exists)
+    reports/4.0_tabpfn_<model>_<input>_test_predictions.csv   tabpfn_wide.py (TabPFN-Wide)
+    reports/vae_test_predictions.csv          held_out_test_vae.py (VAE finalists)
+and the saved test metrics of the separate autoencoder models (table only):
+    reports/3.0_ae_linear_probe.csv           notebook 3.0
+    reports/3.1_sae_finetuned_test_metrics.csv   notebook 3.1
+A missing file leaves that model out, with a warning.
 
 Confidence intervals: 95% percentile bootstrap over test tumors (2,000 resamples), the same
 in both figures. The main uncertainty in a test score is which 405 tumors happened to be in
@@ -40,10 +54,14 @@ reproduces the ROC-AUC, balanced accuracy and macro F1 each model saved.
 Outputs:
     reports/mtl_test_input_metrics.csv          input x target x metric: estimate, 95% CI
     reports/mtl_test_input_differences.csv      paired 95% CI of each input difference
-    reports/mtl_test_vs_baselines.csv           model x target x metric: estimate, 95% CI
-    reports/mtl_test_vs_baselines_differences.csv   paired 95% CI of each model difference
+    reports/all_test_comparison.csv             model x target x metric: estimate, 95% CI
+    reports/all_test_comparison_differences.csv paired 95% CI of each model difference
+    reports/test_comparison_table.csv           model x target x metric (all five metrics):
+                                                estimate, 95% CI where available
+    reports/test_comparison_table.md            the same, one wide table per metric (best in
+                                                bold)
     reports/figures/mtl_test_inputs.png         line chart, MTL inputs
-    reports/figures/mtl_test_vs_baselines.png   bar chart, MTL vs XGBoost vs single-task MLP
+    reports/figures/all_test_comparison.png     bar chart, model comparison
 """
 
 from itertools import combinations
@@ -86,10 +104,41 @@ THRESHOLD = 0.5
 XGBOOST_PREDICTIONS_PATH = REPORTS_DIR / "1.0_test_predictions.csv"
 INPUT_METRICS_PATH = REPORTS_DIR / "mtl_test_input_metrics.csv"
 INPUT_DIFFS_PATH = REPORTS_DIR / "mtl_test_input_differences.csv"
-BASELINES_PATH = REPORTS_DIR / "mtl_test_vs_baselines.csv"
-BASELINE_DIFFS_PATH = REPORTS_DIR / "mtl_test_vs_baselines_differences.csv"
+BASELINES_PATH = REPORTS_DIR / "all_test_comparison.csv"
+BASELINE_DIFFS_PATH = REPORTS_DIR / "all_test_comparison_differences.csv"
 INPUTS_FIGURE_PATH = FIGURES_DIR / "mtl_test_inputs.png"
-BASELINES_FIGURE_PATH = FIGURES_DIR / "mtl_test_vs_baselines.png"
+BASELINES_FIGURE_PATH = FIGURES_DIR / "all_test_comparison.png"
+# held_out_test_vae.py imports this module, so its paths are repeated here
+VAE_PREDICTIONS_PATH = REPORTS_DIR / "vae_test_predictions.csv"
+VAE_RESULTS_PATH = REPORTS_DIR / "vae_test_results.csv"
+AE_PROBE_PATH = REPORTS_DIR / "3.0_ae_linear_probe.csv"
+SAE_FINETUNED_PATH = REPORTS_DIR / "3.1_sae_finetuned_test_metrics.csv"
+COMPARISON_PATH = REPORTS_DIR / "test_comparison_table.csv"
+COMPARISON_MD_PATH = REPORTS_DIR / "test_comparison_table.md"
+TABLE_METRICS = METRICS  # same five metrics as all_test_comparison.png
+
+VAE_MODELS = {
+    "A": "VAE + probe",
+    "B": "Supervised VAE (mtl-mlp head) + probe",
+    # arm B with linear heads, added after the first test run (plan: Deviations)
+    "Blinear": "Supervised VAE (linear heads) + probe",
+}
+# separate autoencoder models: table name -> (file, rows to keep). Test split only.
+SEPARATE_AE = {
+    "PCA-64 + probe": ("3.0_ae_linear_probe.csv", {"input": "PCA (64)"}),
+    "AE + probe": ("3.0_ae_linear_probe.csv", {"input": "autoencoder (64)"}),
+    "Supervised AE": ("3.1_sae_finetuned_test_metrics.csv", {"cutoff": "0.5"}),
+}
+SEPARATE_AE_INPUT = "top-5,000 variance genes (= var5000)"
+# column order of the comparison table
+TABLE_MODELS = [
+    "XGBoost",
+    "Single-task MLP",
+    "MTL MLP",
+    *SEPARATE_AE,
+    *VAE_MODELS.values(),
+    "TabPFN-Wide",
+]
 
 # notebook 1.0 / 2.0 names for the same gene sets
 BASELINE_GENE_SET = {"wilcoxon1000": "wilcoxon_1000", "all": "all_16056"}
@@ -111,23 +160,58 @@ INPUT_STYLE = {
     "all": ("#eb6834", "s"),
     "all_sw": ("#1baf7a", "^"),
 }
-MODELS = ["MTL MLP", "XGBoost", "Single-task MLP", "TabPFN-Wide"]
-# TabPFN-Wide takes the violet slot of the same palette (checked with the dataviz validator
-# alongside the other model colors); every model keeps its color in every figure.
+# bar chart order: ascending model complexity, left to right
+MODELS = [
+    "XGBoost",
+    "Single-task MLP",
+    "MTL MLP",
+    "PCA-64 + probe",
+    "Supervised AE",
+    "Supervised VAE (mtl-mlp head) + probe",
+    "Supervised VAE (linear heads) + probe",
+    "AE + probe",
+    "VAE + probe",
+    "TabPFN-Wide",
+]
+# Colors follow the entity (the first five unchanged from earlier figures). Slots 6-8 of the
+# reference palette were placed so that every pair of neighbouring bars passes
+# validate_palette.js (adjacent pairlist, light mode; worst CVD Delta E 7.2, so value labels
+# on every bar are the required secondary encoding). The 9th model goes past the 8-slot
+# palette: brown #9c5b16 passes with its neighbours (and stays >= 14.8 normal-vision Delta E
+# from every other bar), but under CVD it is close to the green and red bars, so its bars
+# also carry a hatch (HATCHES): identity never rests on color alone. TabPFN-Wide keeps its
+# violet (#6a4ce2) from comparison_plots.py and adds an opposite hatch so it stays distinct
+# from AE + probe (#6250d6).
 MODEL_COLORS = {
-    "MTL MLP": "#2a78d6",
     "XGBoost": "#eda100",
     "Single-task MLP": "#e87ba4",
+    "MTL MLP": "#2a78d6",
+    "PCA-64 + probe": "#e34948",
+    "Supervised AE": "#008300",
+    "Supervised VAE (mtl-mlp head) + probe": "#1baf7a",
+    "Supervised VAE (linear heads) + probe": "#9c5b16",
+    "AE + probe": "#6250d6",
+    "VAE + probe": "#eb6834",
     "TabPFN-Wide": "#6a4ce2",
+}
+HATCHES = {
+    "Supervised VAE (linear heads) + probe": "///",
+    "TabPFN-Wide": "\\\\\\",
+}
+# separate autoencoder files: chart metric -> column (grade has no saved specificity)
+SEPARATE_AE_COLUMNS = {
+    "roc_auc": "roc_auc",
+    "balanced_accuracy": "balanced_accuracy",
+    "macro_f1": "macro_f1",
+    "sensitivity": "recall",
+    "specificity": "specificity",
 }
 INK, INK_2, GRID, SURFACE = "#0b0b0b", "#52514e", "#e4e3df", "#fcfcfb"
 
 app = typer.Typer()
 
 
-# ---------------------------------------------------------------------------------------
-# metrics on arrays (fast enough to run inside the bootstrap)
-# ---------------------------------------------------------------------------------------
+# metrics on arrays (to run inside the bootstrap)
 
 
 def binary_auc(y: np.ndarray, p: np.ndarray) -> float:
@@ -178,9 +262,7 @@ def target_metrics(target: str, y: np.ndarray, probs: np.ndarray) -> dict:
     return {"roc_auc": auc, **out}
 
 
-# ---------------------------------------------------------------------------------------
 # loading: every model becomes {seed: {target: (y, probs)}} on the same tumors
-# ---------------------------------------------------------------------------------------
 
 
 def input_of(setting: str) -> str:
@@ -263,6 +345,55 @@ def load_tabpfn(path: Path, labels: pd.DataFrame) -> dict | None:
     return per_seed(pd.read_csv(path, index_col="sample"), labels)
 
 
+def load_vae(
+    predictions_path: Path, results_path: Path, labels: pd.DataFrame, features: str
+) -> dict:
+    """{table name: {seed: {target: (y, probs)}}} for the arm A and arm B finalists on
+    `features`, each checked against the metrics held_out_test_vae.py saved."""
+    if not predictions_path.exists():
+        logger.warning(f"{predictions_path} not found: run held_out_test_vae.py; VAE left out")
+        return {}
+    preds = pd.read_csv(predictions_path, index_col="sample")
+    saved = pd.read_csv(results_path)
+    out = {}
+    for arm, name in VAE_MODELS.items():
+        p = preds[(preds["arm"] == arm) & (preds["features"] == features)]
+        if p.empty:
+            tested = sorted(preds.loc[preds["arm"] == arm, "features"].unique())
+            raise typer.BadParameter(f"no VAE arm {arm} finalist on {features}; tested: {tested}")
+        model = per_seed(p, labels)
+        check_reproduces(model, saved[saved["model"] == p["model"].iloc[0]], name, 1e-9)
+        out[name] = model
+    return out
+
+
+def load_separate_ae(directory: Path) -> pd.DataFrame:
+    """Saved test metrics of the separate autoencoder models (notebooks 3.0 / 3.1), long form
+    like ci_table: model, target, metric, estimate (no CI: one seed, no predictions).
+
+    Sensitivity is the saved recall (positive class; grade: mean recall, as here). Grade
+    specificity was not saved, so it is NaN, and so is the mean over biomarkers for it."""
+    rows = []
+    for name, (file, keep) in SEPARATE_AE.items():
+        path = directory / file
+        if not path.exists():
+            logger.warning(f"{path} not found: run its notebook; {name} left out")
+            continue
+        df = pd.read_csv(path, dtype={k: str for k in keep})
+        df = df[df["split"] == "test"]
+        for col, value in keep.items():
+            df = df[df[col] == value]
+        df = df[df["target"].isin(TARGETS)].set_index("target")  # 3.0 also probes PAM50
+        if sorted(df.index) != sorted(TARGETS):
+            raise ValueError(f"{name}: expected one test row per biomarker in {path}")
+        for m, col in SEPARATE_AE_COLUMNS.items():
+            for t in TARGETS:
+                rows.append({"model": name, "target": t, "metric": m, "estimate": df.loc[t, col]})
+            rows.append({"model": name, "target": "mean", "metric": m,
+                         "estimate": df.loc[TARGETS, col].mean(skipna=False)})  # fmt: skip
+    return pd.DataFrame(rows)
+
+
 def check_reproduces(model: dict, saved: pd.DataFrame, name: str, tol: float) -> None:
     """Our metrics on the saved predictions must match the metrics the model reported."""
     for seed, per_target in model.items():
@@ -291,9 +422,7 @@ def check_sklearn(model: dict) -> None:
     assert abs(f1 - f1_score(y, pred, average="macro")) < 1e-12
 
 
-# ---------------------------------------------------------------------------------------
 # paired bootstrap
-# ---------------------------------------------------------------------------------------
 
 
 def seed_mean(model: dict, target: str, rows: np.ndarray | None = None) -> dict:
@@ -366,9 +495,74 @@ def difference_table(names: dict, point: dict, draws: dict) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-# ---------------------------------------------------------------------------------------
+def comparison_table(
+    table: pd.DataFrame, separate_ae: pd.DataFrame, inputs: dict, n_seeds: dict
+) -> pd.DataFrame:
+    """TABLE_METRICS of every model, long form, in TABLE_MODELS order.
+
+    table: ci_table output (bootstrapped models); separate_ae: load_separate_ae output.
+    inputs / n_seeds: {model: input description / number of seeds}.
+    """
+    out = pd.concat([table, separate_ae.assign(ci_low=np.nan, ci_high=np.nan)])
+    out = out[out["metric"].isin(TABLE_METRICS)]
+    out["input"] = out["model"].map(inputs)
+    out["n_seeds"] = out["model"].map(n_seeds)
+    order = {m: i for i, m in enumerate(TABLE_MODELS)}
+    out = out.assign(
+        _m=out["model"].map(order),
+        _t=out["target"].map({t: i for i, t in enumerate([*TARGETS, "mean"])}),
+        _k=out["metric"].map({m: i for i, m in enumerate(TABLE_METRICS)}),
+    )
+    out = out.sort_values(["_k", "_t", "_m"]).drop(columns=["_m", "_t", "_k"])
+    cols = ["metric", "target", "model", "estimate", "ci_low", "ci_high", "input", "n_seeds"]
+    return out[cols].reset_index(drop=True)
+
+
+def comparison_markdown(comp: pd.DataFrame, n_boot: int) -> str:
+    """One wide table per metric: rows = biomarkers + mean, columns = models; best in bold."""
+    models = [m for m in TABLE_MODELS if m in set(comp["model"])]
+    lines = ["# Held-out test set (GSE81538, n = 405): model comparison", ""]
+    for m in TABLE_METRICS:
+        wide = comp[comp["metric"] == m].pivot(index="target", columns="model", values="estimate")
+        wide = wide.loc[[*TARGETS, "mean"], models]
+        lines += [f"## {METRIC_LABELS[m]}", ""]
+        lines.append("| Biomarker | " + " | ".join(models) + " |")
+        lines.append("|---|" + "---:|" * len(models))
+        for t, row in wide.iterrows():
+            best = row.round(3).max()
+            cells = [
+                "–" if pd.isna(v) else f"**{v:.3f}**" if round(v, 3) == best else f"{v:.3f}"
+                for v in row
+            ]
+            name = "**Mean**" if t == "mean" else TARGET_LABELS[t]
+            lines.append(f"| {name} | " + " | ".join(cells) + " |")
+        lines.append("")
+    first = comp.drop_duplicates("model").set_index("model")
+    lines += ["## Models", "", "| Model | Input | Seeds | 95% CI |", "|---|---|---:|---|"]
+    for model in models:
+        r = first.loc[model]
+        ci = "paired bootstrap" if pd.notna(r["ci_low"]) else "none (metrics only)"
+        lines.append(f"| {model} | {r['input']} | {int(r['n_seeds'])} | {ci} |")
+    lines += [
+        "",
+        (
+            "Estimates are means over seeds. Bold: best in the row (ties at 3 decimals all bold). "
+            "Binary targets use threshold 0.5; grade uses one-vs-rest macro ROC-AUC and the "
+            "argmax class (balanced accuracy = sensitivity = mean recall over grades 1-3; "
+            "specificity = mean one-vs-rest specificity). Mean = mean of the five biomarkers; "
+            "– = not saved (grade specificity of the separate autoencoder models, and so their "
+            "mean). CIs (in test_comparison_table.csv) are 95% percentile bootstrap "
+            f"over test tumors ({n_boot:,} resamples, the same draws for every model); paired "
+            "differences are in all_test_comparison_differences.csv. The separate autoencoder "
+            "models saved one seed and no per-tumor predictions, so they have no CI and are "
+            "not in the paired differences; a gap to them is not tested."
+        ),
+        "",
+    ]
+    return "\n".join(lines)
+
+
 # figures
-# ---------------------------------------------------------------------------------------
 
 
 def style_axis(ax) -> None:
@@ -423,49 +617,68 @@ def plot_inputs(cis: pd.DataFrame, inputs: list[str], n_boot: int, path: Path) -
 
 
 def plot_baselines(
-    table: pd.DataFrame, models: list[str], gene_set: str, n_boot: int, path: Path
+    table: pd.DataFrame, models: list[str], inputs_note: str, n_boot: int, path: Path
 ) -> None:
-    """One panel per metric; groups = biomarkers; bars = models, each labelled with its value."""
+    """One panel per metric; groups = biomarkers; bars = models in MODELS order (ascending
+    complexity), each labelled with its value. Rows without a CI (the separate autoencoder
+    models) get no error bar; a missing value (their grade specificity) is marked n/a."""
     plt.switch_backend("Agg")
-    fig, axes = plt.subplots(len(METRICS), 1, figsize=(12, 3.3 * len(METRICS)))
+    fig, axes = plt.subplots(len(METRICS), 1, figsize=(18, 3.6 * len(METRICS)))
     fig.patch.set_facecolor(SURFACE)
     x = np.arange(len(TARGETS))
-    width = 0.8 / len(models)
+    width = 0.86 / len(models)
     for ax, m in zip(axes, METRICS):
         style_axis(ax)
         for j, model in enumerate(models):
             pos = x + (j - (len(models) - 1) / 2) * width
             d = table[(table["model"] == model) & (table["metric"] == m)].set_index("target")
             d = d.loc[TARGETS]
-            ax.bar(
-                pos, d["estimate"], width * 0.92, color=MODEL_COLORS[model],
-                edgecolor=SURFACE, linewidth=1, label=model,
-                yerr=[d["estimate"] - d["ci_low"], d["ci_high"] - d["estimate"]],
-                error_kw={"ecolor": INK_2, "elinewidth": 1, "capsize": 2},
-            )  # fmt: skip
+            hatch = HATCHES.get(model)
+            # hatch lines take the edge color: white stripes on the fill, no outline change
+            ax.bar(pos, d["estimate"].fillna(0), width * 0.86, color=MODEL_COLORS[model],
+                   edgecolor=SURFACE, linewidth=1, hatch=hatch, label=model)  # fmt: skip
+            has_ci = d["ci_low"].notna().to_numpy()
+            if has_ci.any():
+                e = d[has_ci]
+                ax.errorbar(pos[has_ci], e["estimate"],
+                            yerr=[e["estimate"] - e["ci_low"], e["ci_high"] - e["estimate"]],
+                            fmt="none", ecolor=INK_2, elinewidth=1, capsize=2)  # fmt: skip
             for p, (_, r) in zip(pos, d.iterrows()):
-                ax.text(p, r["ci_high"] + 0.015, f"{r['estimate']:.3f}", ha="center",
-                        va="bottom", fontsize=8, color=INK, rotation=90)  # fmt: skip
+                if pd.isna(r["estimate"]):
+                    ax.text(p, 0.02, "n/a", ha="center", va="bottom", fontsize=7.5,
+                            color=INK_2, rotation=90)  # fmt: skip
+                    continue
+                top = r["ci_high"] if pd.notna(r["ci_high"]) else r["estimate"]
+                ax.text(p, top + 0.015, f"{r['estimate']:.3f}", ha="center",
+                        va="bottom", fontsize=7.5, color=INK, rotation=90)  # fmt: skip
         ax.set_title(METRIC_LABELS[m], color=INK, fontsize=11, loc="left")
         ax.set_xticks(x, [TARGET_LABELS[tg] for tg in TARGETS])
         ax.set_ylim(0, 1.25)
         ax.set_yticks(np.arange(0, 1.01, 0.2))
         ax.set_xlim(-0.5, len(TARGETS) - 0.5)
     handles, names = axes[0].get_legend_handles_labels()
-    fig.legend(handles, names, loc="upper right", ncol=len(models), frameon=False, fontsize=9)
+    ncol = len(models) if len(models) <= 6 else (len(models) + 1) // 2
+    # matplotlib fills legend columns first; reorder so the rows read in bar order
+    nrows = -(-len(handles) // ncol)
+    order = [
+        r * ncol + c for c in range(ncol) for r in range(nrows) if r * ncol + c < len(handles)
+    ]
+    fig.legend([handles[i] for i in order], [names[i] for i in order], loc="upper center",
+               bbox_to_anchor=(0.5, 0.945), ncol=ncol, frameon=False, fontsize=9)  # fmt: skip
     fig.suptitle(
-        f"Held-out test set (GSE81538, n = 405): {' vs '.join(models)}, "
-        f"all on {gene_set}\nBars: mean over 3 seeds (value on top). Error bars: 95% bootstrap "
-        f"CI over test tumors ({n_boot:,} resamples, the same draws for every model).",
+        f"Held-out test set (GSE81538, n = 405): model comparison, {inputs_note}. "
+        "Bars left to right: ascending model complexity.\n"
+        "Bars: mean over 3 seeds (value on top). Error bars: 95% bootstrap CI over test "
+        f"tumors ({n_boot:,} resamples, the same draws for every model).\n"
+        f"PCA-64 + probe, Supervised AE and AE + probe: separate autoencoder models on the "
+        f"{SEPARATE_AE_INPUT}, one seed, saved metrics only, so no error bar (n/a: grade "
+        "specificity not saved).",
         x=0.01, ha="left", color=INK, fontsize=11,
     )  # fmt: skip
-    fig.tight_layout(rect=(0, 0, 1, 0.96))
+    fig.tight_layout(rect=(0, 0, 1, 0.925))
     path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(path, dpi=150, facecolor=SURFACE)
     plt.close(fig)
-
-
-# ---------------------------------------------------------------------------------------
 
 
 @app.command()
@@ -473,6 +686,9 @@ def main(
     top_input: Annotated[
         str, typer.Option(help="MTL input compared with XGBoost and the single-task MLP.")
     ] = "wilcoxon1000",
+    vae_input: Annotated[
+        str | None, typer.Option(help="VAE finalists' input (default: same as --top-input).")
+    ] = None,
     n_boot: Annotated[int, typer.Option(help="Bootstrap resamples.")] = N_BOOT,
     predictions_path: Path = TEST_PREDICTIONS_PATH,
     results_path: Path = TEST_RESULTS_PATH,
@@ -484,6 +700,11 @@ def main(
     tabpfn_model: Annotated[
         str, typer.Option(help="TabPFN checkpoint whose test run to include (same input).")
     ] = "wide-v2-5k",
+    vae_predictions_path: Path = VAE_PREDICTIONS_PATH,
+    vae_results_path: Path = VAE_RESULTS_PATH,
+    separate_ae_dir: Annotated[
+        Path, typer.Option(help="Folder with the 3.0_ae_* / 3.1_sae_* test CSVs.")
+    ] = REPORTS_DIR,
     features_dir: Path = FEATURES_DIR,
 ):
     if not predictions_path.exists():
@@ -525,6 +746,8 @@ def main(
     if tabpfn is not None:
         check_reproduces(tabpfn, pd.read_csv(tabpfn_results_path), "TabPFN-Wide", 1e-9)
         baselines["TabPFN-Wide"] = tabpfn
+    vae_input = vae_input or top_input
+    baselines.update(load_vae(vae_predictions_path, vae_results_path, labels, vae_input))
 
     # one bootstrap for everything, so every comparison is paired
     point, draws = bootstrap({**mtl, **baselines}, labels, n_boot, RANDOM_SEED)
@@ -540,13 +763,42 @@ def main(
     table.to_csv(BASELINES_PATH, index=False)
     model_diffs = difference_table(model_names, point, draws)
     model_diffs.to_csv(BASELINE_DIFFS_PATH, index=False)
-    models = [m for m in MODELS if m in model_names.values()]
-    plot_baselines(table, models, gene_set, n_boot, BASELINES_FIGURE_PATH)
+    separate_ae = load_separate_ae(separate_ae_dir)
+    chart = pd.concat([table, separate_ae.assign(ci_low=np.nan, ci_high=np.nan)])
+    models = [m for m in MODELS if m in set(chart["model"])]
+    has_vae = any(v in baselines for v in VAE_MODELS.values())
+    top_group = (
+        "MLPs, XGBoost and TabPFN-Wide" if "TabPFN-Wide" in baselines else "MLPs and XGBoost"
+    )
+    if not has_vae:
+        inputs_note = f"{top_group} on {top_input}"
+    elif vae_input == top_input:
+        inputs_note = f"{top_group} and VAEs on {top_input}"
+    else:
+        inputs_note = f"VAEs on {vae_input}, {top_group} on {top_input}"
+    plot_baselines(chart, models, inputs_note, n_boot, BASELINES_FIGURE_PATH)
     logger.success(f"saved {INPUTS_FIGURE_PATH.name} and {BASELINES_FIGURE_PATH.name}")
 
+    # comparison table: bootstrapped models + the separate autoencoder models
+    model_inputs = {m: top_input for m in model_names.values()}
+    model_inputs |= {v: vae_input for v in VAE_MODELS.values()}
+    model_inputs |= {m: SEPARATE_AE_INPUT for m in SEPARATE_AE}
+    n_seeds = {model_names[k]: len(v) for k, v in {**mtl, **baselines}.items() if k in model_names}
+    n_seeds |= {m: 1 for m in SEPARATE_AE}
+    comp = comparison_table(table, separate_ae, model_inputs, n_seeds)
+    comp.to_csv(COMPARISON_PATH, index=False)
+    COMPARISON_MD_PATH.write_text(comparison_markdown(comp, n_boot))
+    logger.success(f"saved {COMPARISON_PATH.name} and {COMPARISON_MD_PATH.name}")
+
+    for m in TABLE_METRICS:
+        wide = comp[comp["metric"] == m].pivot(index="target", columns="model", values="estimate")
+        cols = [c for c in TABLE_MODELS if c in wide.columns]
+        print(f"\n{METRIC_LABELS[m]}:")
+        print(wide.loc[[*TARGETS, "mean"], cols].round(3).to_string())
+
     show = table[table["target"] == "mean"].pivot(index="model", columns="metric")
-    print(f"\nMean of the five biomarkers, {gene_set} (estimate [95% CI]):")
-    for model in models:
+    print(f"\nMean of the five biomarkers, {inputs_note} (estimate [95% CI]):")
+    for model in [m for m in models if m in show.index]:  # bootstrapped only
         cells = [
             f"{m} {show.loc[model, ('estimate', m)]:.3f} "
             f"[{show.loc[model, ('ci_low', m)]:.3f}, {show.loc[model, ('ci_high', m)]:.3f}]"

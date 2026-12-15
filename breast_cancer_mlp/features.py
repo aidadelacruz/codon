@@ -2,13 +2,18 @@
 
     make features        # or: uv run python breast_cancer_mlp/features.py
 
-Builds three gene inputs, each with and without per-tumor normalization (6 files):
+Builds six gene inputs, each with and without per-tumor normalization (12 files):
 
     | Input        | Features                                        |
     |--------------|-------------------------------------------------|
     | all          | every gene kept by split.py (~16k), per-gene z-scored |
     | wilcoxon1000 | top 1,000 genes by association with the targets, z-scored |
+    | wilcoxon5000 | top 5,000 genes by the same ranking (contains wilcoxon1000), z-scored |
+    | var1000      | top 1,000 genes by variance across training tumors, z-scored |
+    | var5000      | top 5,000 genes by variance (as the 3.0/3.1 autoencoders), z-scored |
     | pca500       | first 500 principal components of the z-scored genes |
+
+    wilcoxon5000, var1000 and var5000 were added for the VAE (docs/vae_experiment_plan.md).
 
     A "_sw" suffix (sample-wise, e.g. pca500_sw) means each tumor was first z-scored across its own genes, similar to the method used in Zhang 2026.
 
@@ -46,6 +51,8 @@ BINARY_TARGETS = ["er", "pgr", "her2", "ki67"]
 TARGETS = BINARY_TARGETS + ["grade", "pam50"]
 
 N_TOP = 1000  # Wilcoxon top-1k: a finalist in our XGBoost baseline (notebook 1.0)
+# gene-set sizes for the Wilcoxon and variance inputs; 5,000 matches the 3.0/3.1 autoencoders
+TOP_SIZES = (N_TOP, 5000)
 N_PCA = 500  # 500 PCA components as model input (Beebe-Wang 2021, MD-AD)
 
 app = typer.Typer()
@@ -99,22 +106,37 @@ def rank_genes(X: pd.DataFrame, y: pd.DataFrame) -> list[str]:
     return order.index.tolist()
 
 
-def input_recipes(genes: list[str], top: list[str]) -> dict:
-    """{input name: (gene columns, unfitted pipeline)} for the three inputs, without "_sw".
+def rank_by_variance(X: pd.DataFrame) -> list[str]:
+    """Genes ordered by variance across the given (training) tumors, highest first.
 
-    Per-gene z-score (fit on train) puts genes on one scale; it must come before PCA,
-    or PCA would mostly capture the most highly expressed genes.
+    Label-free, unlike rank_genes. Computed on the values before z-scoring (log2(FPKM + 0.1),
+    or the sample-normalized values for "_sw"), since z-scoring sets every variance to 1.
+    Same selection as prepare_inputs in modeling/autoencoder.py.
     """
-    return {
+    return X.var().sort_values(ascending=False, kind="stable").index.tolist()
+
+
+def input_recipes(genes: list[str], top: list[str], by_var: list[str]) -> dict:
+    """{input name: (gene columns, unfitted pipeline)} for the six inputs, without "_sw".
+
+    top and by_var are full gene orders (rank_genes, rank_by_variance); each input takes the
+    first n of them. Per-gene z-score (fit on train) puts genes on one scale; it must come
+    before PCA, or PCA would mostly capture the most highly expressed genes.
+    """
+    recipes = {
         # all genes: our XGBoost baseline did best with all 16,056; Zhang 2026's models
         # handled whole-transcriptome input (their MLP declined above 10k genes for SLNM)
         "all": (genes, make_pipeline(StandardScaler())),
-        f"wilcoxon{N_TOP}": (top, make_pipeline(StandardScaler())),
-        f"pca{N_PCA}": (
-            genes,
-            make_pipeline(StandardScaler(), PCA(N_PCA, random_state=RANDOM_SEED)),
-        ),
     }
+    for n in TOP_SIZES:
+        recipes[f"wilcoxon{n}"] = (top[:n], make_pipeline(StandardScaler()))
+    for n in TOP_SIZES:
+        recipes[f"var{n}"] = (by_var[:n], make_pipeline(StandardScaler()))
+    recipes[f"pca{N_PCA}"] = (
+        genes,
+        make_pipeline(StandardScaler(), PCA(N_PCA, random_state=RANDOM_SEED)),
+    )
+    return recipes
 
 
 def fit_input(name: str, X_fit: pd.DataFrame, y_fit: pd.DataFrame) -> dict:
@@ -128,9 +150,10 @@ def fit_input(name: str, X_fit: pd.DataFrame, y_fit: pd.DataFrame) -> dict:
     if sample_norm:
         X_fit = sample_normalize(X_fit)
     base = name.removesuffix("_sw")
-    # gene ranking is only needed (and slow) for the Wilcoxon input
-    top = rank_genes(X_fit, y_fit)[:N_TOP] if base.startswith("wilcoxon") else []
-    cols, pipe = input_recipes(list(X_fit.columns), top)[base]
+    # gene ranking is only needed (and slow) for the Wilcoxon inputs
+    top = rank_genes(X_fit, y_fit) if base.startswith("wilcoxon") else []
+    by_var = rank_by_variance(X_fit) if base.startswith("var") else []
+    cols, pipe = input_recipes(list(X_fit.columns), top, by_var)[base]
     pipe.fit(X_fit[cols])
     return {"genes": list(cols), "pipeline": pipe, "sample_norm": sample_norm}
 
@@ -179,9 +202,11 @@ def main(features_dir: Path = FEATURES_DIR, models_dir: Path = MODELS_DIR / "fea
             X = {s: sample_normalize(x) for s, x in X.items()}
 
         # Ranking is fit on training tumors only (Zhang 2026 selected genes on the development set only)
-        top = rank_genes(X["train"], train)[:N_TOP]
+        top = rank_genes(X["train"], train)
+        # label-free ranking, also fit on training tumors only
+        by_var = rank_by_variance(X["train"])
 
-        inputs = input_recipes(genes, top)
+        inputs = input_recipes(genes, top, by_var)
 
         # loop through each input item
         for name, (cols, pipe) in inputs.items():
