@@ -4,8 +4,9 @@
     uv run python breast_cancer_mlp/modeling/held_out_test_vae.py --n-boot 2000
 
 This is the only VAE script that touches the test split (plan: Procedure, step 4). Run it
-once, after every choice has been made on validation. It refuses to overwrite existing test
-results unless --overwrite is passed, so the test set is not scored twice by accident.
+once, after every choice has been made on validation. By default (`--overwrite`) it warns and
+replaces any existing test CSVs so a fresh clone can re-run cleanly; pass `--no-overwrite` to
+refuse replacing an earlier run.
 
 Finalists (plan: Procedure, step 3): for each arm (A, B, Blinear) and input, the setting
 (latent size, beta) with the best mean validation ROC-AUC over the five biomarkers, averaged
@@ -275,8 +276,11 @@ def plot_overview(
 def main(
     n_boot: Annotated[int, typer.Option(help="Bootstrap resamples.")] = N_BOOT,
     overwrite: Annotated[
-        bool, typer.Option(help="Allow replacing existing VAE test results.")
-    ] = False,
+        bool,
+        typer.Option(
+            help="Replace existing VAE test results (pass --no-overwrite to fail instead)."
+        ),
+    ] = True,
     sweep_results_path: Path = RESULTS_PATH,
     mtl_predictions_path: Path = MTL_PREDICTIONS_PATH,
     features_dir: Path = FEATURES_DIR,
@@ -290,10 +294,14 @@ def main(
 ):
     if not sweep_results_path.exists():
         raise typer.BadParameter(f"{sweep_results_path} not found: run sweep_vae.py first")
-    if results_path.exists() and not overwrite:
-        raise typer.BadParameter(
-            f"{results_path.name} already exists: the test set is scored once. "
-            "Pass --overwrite only if the earlier run must be replaced."
+    if results_path.exists():
+        if not overwrite:
+            raise typer.BadParameter(
+                f"{results_path.name} already exists: the test set is scored once. "
+                "Omit --no-overwrite only if the earlier run may be replaced."
+            )
+        logger.warning(
+            f"{results_path.name} already exists and will be replaced (pass --no-overwrite to keep it)."
         )
     sweep = pd.read_csv(sweep_results_path)
     finalists = pick_finalists(sweep)
