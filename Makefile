@@ -114,10 +114,28 @@ held_out_test_mtl:
 	$(PYTHON_INTERPRETER) breast_cancer_mlp/modeling/held_out_test_mtl.py
 
 
-## Compare test results: MTL inputs, MTL vs XGBoost / single-task MLP / VAE, and a table with the autoencoders
+## Compare test results: MTL inputs, all models, secondary metrics, shift, and ablations
 .PHONY: compare_test_all_models
 compare_test_all_models:
 	$(PYTHON_INTERPRETER) breast_cancer_mlp/modeling/compare_test_all_models.py
+
+
+## Slide- and report-sized model comparison figures (after compare_test_all_models)
+.PHONY: comparison_plots
+comparison_plots:
+	$(PYTHON_INTERPRETER) breast_cancer_mlp/modeling/comparison_plots.py
+
+
+## Representation-level linear probes on frozen MultiTaskMLP shared-trunk embeddings (val only)
+.PHONY: probe_mtl
+probe_mtl:
+	$(PYTHON_INTERPRETER) breast_cancer_mlp/modeling/probe_mtl.py
+
+
+## Weight randomization and top-k gene deletion sanity checks for IG explanations (val only)
+.PHONY: sanity_checks_mtl
+sanity_checks_mtl:
+	$(PYTHON_INTERPRETER) breast_cancer_mlp/modeling/sanity_checks_mtl.py
 
 
 ## Survival analysis of model-pathology disagreement (Brueffer 2018), cross-fitted on GSE96058
@@ -129,7 +147,31 @@ survival_analysis_mtl:
 ## Integrated Gradients + GSEA on the cross-fitted models (run after survival_analysis_mtl)
 .PHONY: gene_analysis_mtl
 gene_analysis_mtl:
-	$(PYTHON_INTERPRETER) breast_cancer_mlp/modeling/gene_analysis_mtl.py
+	$(PYTHON_INTERPRETER) breast_cancer_mlp/modeling/gene_analysis_mtl.py --mode crossfit
+
+
+## Confirmatory validation-first IG + probe error debugging (run before freezing test selection)
+.PHONY: gene_analysis_mtl_val
+gene_analysis_mtl_val:
+	$(PYTHON_INTERPRETER) breast_cancer_mlp/modeling/gene_analysis_mtl.py --mode val
+
+
+## Post-freeze held-out GSE81538 IG + probe + cutoff/PCA error analysis (run once after freeze)
+.PHONY: gene_analysis_mtl_test
+gene_analysis_mtl_test:
+	$(PYTHON_INTERPRETER) breast_cancer_mlp/modeling/gene_analysis_mtl.py --mode test --confirm-freeze
+
+
+## Sweep the denoising autoencoder grid on validation (notebook 3.1 runs the supervised AE)
+.PHONY: autoencoder
+autoencoder:
+	$(PYTHON_INTERPRETER) breast_cancer_mlp/modeling/autoencoder.py
+
+
+## Run TabPFN-Wide baseline (requires uv sync --group tabpfn)
+.PHONY: tabpfn_wide
+tabpfn_wide:
+	$(PYTHON_INTERPRETER) breast_cancer_mlp/modeling/tabpfn_wide.py
 
 
 ## Train one VAE, or a PCA control with --arm C (defaults: wilcoxon1000, arm A; see train_vae.py --help)

@@ -74,7 +74,13 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from scipy.stats import rankdata
-from sklearn.metrics import f1_score, roc_auc_score
+from sklearn.metrics import (
+    average_precision_score,
+    confusion_matrix,
+    f1_score,
+    precision_recall_curve,
+    roc_auc_score,
+)
 import typer
 
 from breast_cancer_mlp.config import FIGURES_DIR, RANDOM_SEED, REPORTS_DIR
@@ -85,12 +91,15 @@ from breast_cancer_mlp.modeling.held_out_test_mtl import (
     XGBOOST_TEST_PATH,
     setting_name,
 )
+from breast_cancer_mlp.modeling.sweep_mtl import RESULTS_PATH as SWEEP_RESULTS_PATH
+from breast_cancer_mlp.modeling.sweep_vae import RESULTS_PATH as VAE_SWEEP_RESULTS_PATH
 
 TARGETS = ["er", "pgr", "her2", "ki67", "grade"]  # clinical order on the x-axis
 TARGET_LABELS = {"er": "ER", "pgr": "PgR", "her2": "HER2", "ki67": "Ki67", "grade": "Grade"}
-METRICS = ["roc_auc", "balanced_accuracy", "macro_f1", "sensitivity", "specificity"]
+METRICS = ["roc_auc", "pr_auc", "balanced_accuracy", "macro_f1", "sensitivity", "specificity"]
 METRIC_LABELS = {
     "roc_auc": "Test ROC-AUC",
+    "pr_auc": "Test PR-AUC",
     "balanced_accuracy": "Test balanced accuracy",
     "macro_f1": "Test macro F1",
     "sensitivity": "Test sensitivity",
@@ -102,12 +111,21 @@ N_BOOT = 2000
 THRESHOLD = 0.5
 
 XGBOOST_PREDICTIONS_PATH = REPORTS_DIR / "1.0_test_predictions.csv"
+XGBOOST_VAL_SWEEP_PATH = REPORTS_DIR / "1.0_gene_sweep_results.csv"
 INPUT_METRICS_PATH = REPORTS_DIR / "mtl_test_input_metrics.csv"
 INPUT_DIFFS_PATH = REPORTS_DIR / "mtl_test_input_differences.csv"
 BASELINES_PATH = REPORTS_DIR / "all_test_comparison.csv"
 BASELINE_DIFFS_PATH = REPORTS_DIR / "all_test_comparison_differences.csv"
+PER_CLASS_PATH = REPORTS_DIR / "mtl_per_class_metrics.csv"
+GRADE_CM_PATH = REPORTS_DIR / "mtl_grade_confusion_matrices.csv"
+VAL_TEST_SHIFT_PATH = REPORTS_DIR / "mtl_val_vs_test_shift.csv"
+ABLATIONS_PATH = REPORTS_DIR / "mtl_ablations.csv"
 INPUTS_FIGURE_PATH = FIGURES_DIR / "mtl_test_inputs.png"
 BASELINES_FIGURE_PATH = FIGURES_DIR / "all_test_comparison.png"
+PR_CURVES_FIGURE_PATH = FIGURES_DIR / "mtl_pr_curves.png"
+GRADE_CM_FIGURE_PATH = FIGURES_DIR / "mtl_grade_confusion_matrices.png"
+SHIFT_FIGURE_PATH = FIGURES_DIR / "mtl_val_vs_test_shift.png"
+ABLATIONS_FIGURE_PATH = FIGURES_DIR / "mtl_ablations.png"
 # held_out_test_vae.py imports this module, so its paths are repeated here
 VAE_PREDICTIONS_PATH = REPORTS_DIR / "vae_test_predictions.csv"
 VAE_RESULTS_PATH = REPORTS_DIR / "vae_test_results.csv"
@@ -115,7 +133,7 @@ AE_PROBE_PATH = REPORTS_DIR / "3.0_ae_linear_probe.csv"
 SAE_FINETUNED_PATH = REPORTS_DIR / "3.1_sae_finetuned_test_metrics.csv"
 COMPARISON_PATH = REPORTS_DIR / "test_comparison_table.csv"
 COMPARISON_MD_PATH = REPORTS_DIR / "test_comparison_table.md"
-TABLE_METRICS = METRICS  # same five metrics as all_test_comparison.png
+TABLE_METRICS = ["roc_auc", "balanced_accuracy", "macro_f1", "sensitivity", "specificity"]
 
 VAE_MODELS = {
     "A": "VAE + probe",
@@ -224,6 +242,23 @@ def binary_auc(y: np.ndarray, p: np.ndarray) -> float:
     return (ranks[y == 1].sum() - n_pos * (n_pos + 1) / 2) / (n_pos * n_neg)
 
 
+def binary_ap(y: np.ndarray, p: np.ndarray) -> float:
+    """Average precision (PR-AUC), matching sklearn.metrics.average_precision_score."""
+    n_pos = int(y.sum())
+    if n_pos == 0:
+        return np.nan
+    order = np.argsort(-p, kind="mergesort")
+    p_sorted = p[order]
+    y_sorted = y[order]
+    distinct = np.r_[np.flatnonzero(np.diff(p_sorted)), len(p_sorted) - 1]
+    tps = np.cumsum(y_sorted)[distinct]
+    fps = (1 + distinct) - tps
+    recall = tps / n_pos
+    precision = tps / (tps + fps)
+    recall_prev = np.r_[0.0, recall[:-1]]
+    return float(np.sum((recall - recall_prev) * precision))
+
+
 def class_metrics(y: np.ndarray, pred: np.ndarray, classes: list[int]) -> dict:
     """Balanced accuracy, macro F1, sensitivity, specificity from hard predictions.
 
@@ -252,14 +287,16 @@ def class_metrics(y: np.ndarray, pred: np.ndarray, classes: list[int]) -> dict:
 
 
 def target_metrics(target: str, y: np.ndarray, probs: np.ndarray) -> dict:
-    """All five metrics for one target. probs: (n,) for binary, (n, 3) for grade."""
+    """All six metrics for one target. probs: (n,) for binary, (n, 3) for grade."""
     if target == "grade":
         auc = np.mean([binary_auc((y == c).astype(int), probs[:, c]) for c in range(3)])
+        pr_auc = np.mean([binary_ap((y == c).astype(int), probs[:, c]) for c in range(3)])
         out = class_metrics(y, probs.argmax(axis=1), [0, 1, 2])
     else:
         auc = binary_auc(y, probs)
+        pr_auc = binary_ap(y, probs)
         out = class_metrics(y, (probs >= THRESHOLD).astype(int), [0, 1])
-    return {"roc_auc": auc, **out}
+    return {"roc_auc": auc, "pr_auc": pr_auc, **out}
 
 
 # loading: every model becomes {seed: {target: (y, probs)}} on the same tumors
@@ -414,9 +451,10 @@ def check_reproduces(model: dict, saved: pd.DataFrame, name: str, tol: float) ->
 
 
 def check_sklearn(model: dict) -> None:
-    """Spot-check the fast AUC and F1 helpers against sklearn."""
+    """Spot-check the fast AUC, PR-AUC, and F1 helpers against sklearn."""
     y, probs = next(iter(model.values()))["er"]
     assert abs(binary_auc(y, probs) - roc_auc_score(y, probs)) < 1e-12
+    assert abs(binary_ap(y, probs) - average_precision_score(y, probs)) < 1e-12
     pred = (probs >= THRESHOLD).astype(int)
     f1 = target_metrics("er", y, probs)["macro_f1"]
     assert abs(f1 - f1_score(y, pred, average="macro")) < 1e-12
@@ -562,6 +600,447 @@ def comparison_markdown(comp: pd.DataFrame, n_boot: int) -> str:
     return "\n".join(lines)
 
 
+# secondary metrics: per-class precision/recall/F1, 3x3 Grade confusion, val-vs-test shift, ablations
+
+
+def compute_per_class_metrics(all_models: dict[str, dict]) -> pd.DataFrame:
+    """Per-class precision, recall, F1, and support (mean +/- SD over seeds) for every model."""
+    rows = []
+    for model_name, seeds_dict in all_models.items():
+        seed_rows = []
+        for seed, per_target in seeds_dict.items():
+            for t in TARGETS:
+                y, probs = per_target[t]
+                classes = [0, 1, 2] if t == "grade" else [0, 1]
+                pred = probs.argmax(axis=1) if t == "grade" else (probs >= THRESHOLD).astype(int)
+                for c in classes:
+                    tp = int(np.sum((pred == c) & (y == c)))
+                    fp = int(np.sum((pred == c) & (y != c)))
+                    fn = int(np.sum((pred != c) & (y == c)))
+                    prec = tp / (tp + fp) if (tp + fp) else 0.0
+                    rec = tp / (tp + fn) if (tp + fn) else 0.0
+                    f1 = (2 * tp) / (2 * tp + fp + fn) if (2 * tp + fp + fn) else 0.0
+                    class_label = f"grade_{c + 1}" if t == "grade" else str(c)
+                    seed_rows.append(
+                        {
+                            "model": model_name,
+                            "target": t,
+                            "class_label": class_label,
+                            "seed": seed,
+                            "support": int(np.sum(y == c)),
+                            "precision": prec,
+                            "recall": rec,
+                            "f1": f1,
+                        }
+                    )
+        df = pd.DataFrame(seed_rows)
+        agg = df.groupby(["model", "target", "class_label"], as_index=False).agg(
+            support=("support", "first"),
+            n_seeds=("seed", "nunique"),
+            precision_mean=("precision", "mean"),
+            precision_std=("precision", "std"),
+            recall_mean=("recall", "mean"),
+            recall_std=("recall", "std"),
+            f1_mean=("f1", "mean"),
+            f1_std=("f1", "std"),
+        )
+        rows.append(agg)
+    return pd.concat(rows, ignore_index=True)
+
+
+def compute_grade_confusion_matrices(all_models: dict[str, dict]) -> pd.DataFrame:
+    """3x3 Grade confusion matrices (seed-averaged counts + ensemble counts) per model."""
+    rows = []
+    for model_name, seeds_dict in all_models.items():
+        cms = []
+        y_ref = None
+        probs_list = []
+        for per_target in seeds_dict.values():
+            y, probs = per_target["grade"]
+            y_ref = y
+            probs_list.append(probs)
+            pred = probs.argmax(axis=1)
+            cms.append(confusion_matrix(y, pred, labels=[0, 1, 2]))
+        cms_arr = np.stack(cms, axis=0)
+        mean_cm = cms_arr.mean(axis=0)
+        std_cm = cms_arr.std(axis=0, ddof=1) if len(cms) > 1 else np.zeros_like(mean_cm)
+        row_totals = mean_cm.sum(axis=1, keepdims=True)
+        recall_cm = np.divide(
+            mean_cm, row_totals, out=np.zeros_like(mean_cm), where=row_totals > 0
+        )
+
+        ens_pred = np.mean(probs_list, axis=0).argmax(axis=1)
+        ens_cm = confusion_matrix(y_ref, ens_pred, labels=[0, 1, 2])
+
+        for i in range(3):
+            for j in range(3):
+                rows.append(
+                    {
+                        "model": model_name,
+                        "true_grade": i + 1,
+                        "pred_grade": j + 1,
+                        "count_mean": float(mean_cm[i, j]),
+                        "count_std": float(std_cm[i, j]),
+                        "row_recall_mean": float(recall_cm[i, j]),
+                        "ensemble_count": int(ens_cm[i, j]),
+                    }
+                )
+    return pd.DataFrame(rows)
+
+
+def compute_val_vs_test_shift(
+    test_results_path: Path,
+    sweep_results_path: Path,
+    xgb_val_path: Path,
+    xgb_test_path: Path,
+    single_task_dir: Path,
+    gene_set: str,
+    tabpfn_val_path: Path | None = None,
+    tabpfn_test_path: Path | None = None,
+    vae_sweep_path: Path | None = None,
+    vae_test_path: Path | None = None,
+    vae_input: str | None = None,
+) -> pd.DataFrame:
+    """Build side-by-side GSE96058 validation vs GSE81538 held-out test shift tables."""
+    rows = []
+    metrics = SAVED_METRICS
+
+    def append_model_shift(label: str, val_df: pd.DataFrame, test_df: pd.DataFrame) -> None:
+        val_n_col = "n" if "n" in val_df.columns else "n_eval"
+        test_n_col = "n" if "n" in test_df.columns else "n_eval"
+        for t in TARGETS:
+            v = val_df[val_df["target"] == t]
+            te = test_df[test_df["target"] == t]
+            if v.empty or te.empty:
+                continue
+            entry = {
+                "model": label,
+                "target": t,
+                "n_val": int(v[val_n_col].iloc[0]),
+                "n_test": int(te[test_n_col].iloc[0]),
+            }
+            for m in metrics:
+                vm, vs = float(v[m].mean()), float(v[m].std()) if len(v) > 1 else 0.0
+                tm, ts = float(te[m].mean()), float(te[m].std()) if len(te) > 1 else 0.0
+                entry[f"val_{m}_mean"] = vm
+                entry[f"val_{m}_std"] = vs
+                entry[f"test_{m}_mean"] = tm
+                entry[f"test_{m}_std"] = ts
+                entry[f"shift_{m}"] = tm - vm
+            rows.append(entry)
+
+        v_seed = val_df[val_df["target"].isin(TARGETS)].groupby("seed")[metrics].mean()
+        t_seed = test_df[test_df["target"].isin(TARGETS)].groupby("seed")[metrics].mean()
+        if not v_seed.empty and not t_seed.empty:
+            entry = {"model": label, "target": "mean", "n_val": np.nan, "n_test": np.nan}
+            for m in metrics:
+                vm, vs = (
+                    float(v_seed[m].mean()),
+                    float(v_seed[m].std()) if len(v_seed) > 1 else 0.0,
+                )
+                tm, ts = (
+                    float(t_seed[m].mean()),
+                    float(t_seed[m].std()) if len(t_seed) > 1 else 0.0,
+                )
+                entry[f"val_{m}_mean"] = vm
+                entry[f"val_{m}_std"] = vs
+                entry[f"test_{m}_mean"] = tm
+                entry[f"test_{m}_std"] = ts
+                entry[f"shift_{m}"] = tm - vm
+            rows.append(entry)
+
+    # 1. MTL tested settings
+    if test_results_path.exists() and sweep_results_path.exists():
+        mtl_test = pd.read_csv(test_results_path)
+        mtl_val = pd.read_csv(sweep_results_path)
+        for setting in mtl_test["setting"].unique():
+            te_sub = mtl_test[mtl_test["setting"] == setting]
+            run_names = set(te_sub["run_name"])
+            va_sub = mtl_val[mtl_val["run_name"].isin(run_names)]
+            append_model_shift(f"MTL ({setting})", va_sub, te_sub)
+
+    # 2. XGBoost on matching baseline gene_set
+    if xgb_val_path.exists() and xgb_test_path.exists():
+        xgb_val = pd.read_csv(xgb_val_path)
+        xgb_test = pd.read_csv(xgb_test_path)
+        if gene_set == "wilcoxon_1000":
+            va_sub = xgb_val[(xgb_val["ranking"] == "wilcoxon") & (xgb_val["n_genes"] == 1000)]
+        else:
+            va_sub = xgb_val[xgb_val["ranking"] == "all"]
+        te_sub = xgb_test[xgb_test["gene_set"] == gene_set]
+        if not va_sub.empty and not te_sub.empty:
+            append_model_shift(f"XGBoost ({gene_set})", va_sub, te_sub)
+
+    # 3. Single-task MLP on wilcoxon_1000 (all 5 targets use 2.0_mlp_<target>_val_grid.csv)
+    if gene_set == "wilcoxon_1000":
+        st_val_parts, st_test_parts = [], []
+        hp_cols = ["grad_clip_norm", "k_reg", "learning_rate"]
+        for t, fname in SINGLE_TASK_RESULTS.items():
+            te_path = single_task_dir / fname
+            va_path = single_task_dir / f"2.0_mlp_{t}_val_grid.csv"
+            if not (te_path.exists() and va_path.exists()):
+                continue
+            te_df = pd.read_csv(te_path)
+            if "gene_set" in te_df:
+                te_df = te_df[te_df["gene_set"] == gene_set]
+            st_test_parts.append(te_df[["target", "n", "seed", *metrics]])
+
+            grid = pd.read_csv(va_path)
+            best_hp = grid.groupby(hp_cols)["roc_auc"].mean().idxmax()
+            mask = (grid[hp_cols] == pd.Series(best_hp, index=hp_cols)).all(axis=1)
+            va_df = grid[mask].assign(target=t)
+            st_val_parts.append(va_df[["target", "n", "seed", *metrics]])
+        if len(st_val_parts) == len(TARGETS) and len(st_test_parts) == len(TARGETS):
+            append_model_shift(
+                "Single-task MLP (wilcoxon_1000)",
+                pd.concat(st_val_parts, ignore_index=True),
+                pd.concat(st_test_parts, ignore_index=True),
+            )
+
+    # 4. TabPFN-Wide on matching gene_set
+    if (
+        tabpfn_val_path is not None
+        and tabpfn_test_path is not None
+        and tabpfn_val_path.exists()
+        and tabpfn_test_path.exists()
+    ):
+        append_model_shift(
+            f"TabPFN-Wide ({gene_set})",
+            pd.read_csv(tabpfn_val_path),
+            pd.read_csv(tabpfn_test_path),
+        )
+
+    # 5. VAE finalists on vae_input
+    if (
+        vae_sweep_path is not None
+        and vae_test_path is not None
+        and vae_input is not None
+        and vae_sweep_path.exists()
+        and vae_test_path.exists()
+    ):
+        vae_val = pd.read_csv(vae_sweep_path)
+        vae_test = pd.read_csv(vae_test_path)
+        for arm, label in VAE_MODELS.items():
+            te_sub = vae_test[(vae_test["arm"] == arm) & (vae_test["features"] == vae_input)]
+            if te_sub.empty:
+                continue
+            va_sub = vae_val[vae_val["run_name"].isin(set(te_sub["run_name"]))]
+            append_model_shift(f"{label} ({vae_input})", va_sub, te_sub)
+
+    return pd.DataFrame(rows)
+
+
+def extract_mtl_ablations(sweep_results_path: Path) -> pd.DataFrame:
+    """Extract clean controlled one-factor-at-a-time MTL ablations from mtl_sweep_results.csv."""
+    if not sweep_results_path.exists():
+        return pd.DataFrame()
+    sweep = pd.read_csv(sweep_results_path)
+    scored = sweep[sweep["target"].isin(TARGETS)].copy()
+    per_run = scored.groupby(
+        ["features", "grade_head", "pam50", "dropout", "lr", "shared", "seed", "run_name"],
+        as_index=False,
+    ).agg(
+        roc_auc=("roc_auc", "mean"),
+        balanced_accuracy=("balanced_accuracy", "mean"),
+        macro_f1=("macro_f1", "mean"),
+    )
+    grade_only = scored[scored["target"] == "grade"][["run_name", "macro_f1"]].rename(
+        columns={"macro_f1": "grade_macro_f1"}
+    )
+    per_run = per_run.merge(grade_only, on="run_name")
+    per_run["sw_norm"] = per_run["features"].str.endswith("_sw")
+    per_run["base_features"] = per_run["features"].str.removesuffix("_sw")
+
+    config_cols = [
+        "features",
+        "base_features",
+        "sw_norm",
+        "grade_head",
+        "pam50",
+        "dropout",
+        "lr",
+        "shared",
+    ]
+    cfg_df = per_run.groupby(config_cols, as_index=False).agg(
+        n_seeds=("seed", "nunique"),
+        val_roc_auc_mean=("roc_auc", "mean"),
+        val_roc_auc_std=("roc_auc", "std"),
+        val_bal_acc_mean=("balanced_accuracy", "mean"),
+        val_bal_acc_std=("balanced_accuracy", "std"),
+        val_macro_f1_mean=("macro_f1", "mean"),
+        val_grade_macro_f1_mean=("grade_macro_f1", "mean"),
+    )
+
+    rows = []
+
+    def add_slice(
+        group_name: str,
+        factor: str,
+        sub: pd.DataFrame,
+        level_col: str,
+        ref_level,
+        context_desc: str,
+    ) -> None:
+        if sub.empty or ref_level not in set(sub[level_col]):
+            return
+        ref_auc = float(sub.loc[sub[level_col] == ref_level, "val_roc_auc_mean"].iloc[0])
+        for _, r in sub.iterrows():
+            rows.append(
+                {
+                    "ablation_group": group_name,
+                    "factor_varied": factor,
+                    "level": str(r[level_col]),
+                    "fixed_context": context_desc,
+                    "features": r["features"],
+                    "shared": r["shared"],
+                    "n_configs": 1,
+                    "n_seeds": int(r["n_seeds"]),
+                    "val_roc_auc_mean": float(r["val_roc_auc_mean"]),
+                    "val_roc_auc_std": float(r["val_roc_auc_std"]),
+                    "val_bal_acc_mean": float(r["val_bal_acc_mean"]),
+                    "val_bal_acc_std": float(r["val_bal_acc_std"]),
+                    "val_macro_f1_mean": float(r["val_macro_f1_mean"]),
+                    "val_grade_macro_f1_mean": float(r["val_grade_macro_f1_mean"]),
+                    "delta_vs_ref_roc_auc": float(r["val_roc_auc_mean"] - ref_auc),
+                }
+            )
+
+    # 1. Input feature representation ablations (varying all vs wilcoxon1000 vs pca500, holding _sw & head/pam50/do/lr fixed)
+    for sw_flag in (False, True):
+        sw_tag = "sw" if sw_flag else "no_sw"
+        for gh, do, lr in (
+            ("softmax", 0.3, 0.001),
+            ("ordinal", 0.1, 0.001),
+            ("ordinal", 0.3, 0.001),
+        ):
+            sub = cfg_df[
+                (cfg_df["sw_norm"] == sw_flag)
+                & (cfg_df["grade_head"] == gh)
+                & (~cfg_df["pam50"])
+                & (cfg_df["dropout"] == do)
+                & (cfg_df["lr"] == lr)
+            ]
+            add_slice(
+                f"feature_set_{sw_tag}_{gh}_do{do}_lr{lr:g}",
+                "base_features",
+                sub,
+                "base_features",
+                "all",
+                f"sw={sw_flag}, head={gh}, pam50=False, do={do}, lr={lr:g} (all uses shared=(256,100), others (500,100))",
+            )
+
+    # 2. Sample-wise normalization (_sw) ablations (holding base_features & head/pam50/do/lr fixed)
+    for base in ("all", "wilcoxon1000", "pca500"):
+        for gh, do in (("softmax", 0.3), ("ordinal", 0.3)):
+            sub = cfg_df[
+                (cfg_df["base_features"] == base)
+                & (cfg_df["grade_head"] == gh)
+                & (~cfg_df["pam50"])
+                & (cfg_df["dropout"] == do)
+                & (cfg_df["lr"] == 0.001)
+            ]
+            add_slice(
+                f"sw_norm_{base}_{gh}_do{do}_lr0.001",
+                "sw_norm",
+                sub,
+                "sw_norm",
+                False,
+                f"base={base}, head={gh}, pam50=False, do={do}, lr=0.001",
+            )
+
+    # 3. Design choices around all_softmax_do0.3_lr0.001 and wilcoxon1000_ordinal_do0.1_lr0.001
+    for base, gh, do, lr in (
+        ("all", "softmax", 0.3, 0.001),
+        ("wilcoxon1000", "ordinal", 0.1, 0.001),
+    ):
+        add_slice(
+            f"grade_head_{base}_do{do}_lr{lr:g}",
+            "grade_head",
+            cfg_df[
+                (cfg_df["features"] == base)
+                & (~cfg_df["pam50"])
+                & (cfg_df["dropout"] == do)
+                & (cfg_df["lr"] == lr)
+            ],
+            "grade_head",
+            "softmax",
+            f"features={base}, pam50=False, do={do}, lr={lr:g}",
+        )
+        add_slice(
+            f"pam50_{base}_{gh}_do{do}_lr{lr:g}",
+            "pam50",
+            cfg_df[
+                (cfg_df["features"] == base)
+                & (cfg_df["grade_head"] == gh)
+                & (cfg_df["dropout"] == do)
+                & (cfg_df["lr"] == lr)
+            ],
+            "pam50",
+            False,
+            f"features={base}, head={gh}, do={do}, lr={lr:g}",
+        )
+        add_slice(
+            f"dropout_{base}_{gh}_lr{lr:g}",
+            "dropout",
+            cfg_df[
+                (cfg_df["features"] == base)
+                & (cfg_df["grade_head"] == gh)
+                & (~cfg_df["pam50"])
+                & (cfg_df["lr"] == lr)
+            ],
+            "dropout",
+            do,
+            f"features={base}, head={gh}, pam50=False, lr={lr:g}",
+        )
+        add_slice(
+            f"lr_{base}_{gh}_do{do}",
+            "lr",
+            cfg_df[
+                (cfg_df["features"] == base)
+                & (cfg_df["grade_head"] == gh)
+                & (~cfg_df["pam50"])
+                & (cfg_df["dropout"] == do)
+            ],
+            "lr",
+            lr,
+            f"features={base}, head={gh}, pam50=False, do={do}",
+        )
+
+    # 4. Marginal summary across all matched grid cells per factor
+    for factor in ("base_features", "sw_norm", "grade_head", "pam50", "dropout", "lr"):
+        marg = cfg_df.groupby(factor, as_index=False).agg(
+            n_configs=("val_roc_auc_mean", "size"),
+            val_roc_auc_mean=("val_roc_auc_mean", "mean"),
+            val_roc_auc_std=("val_roc_auc_mean", "std"),
+            val_bal_acc_mean=("val_bal_acc_mean", "mean"),
+            val_bal_acc_std=("val_bal_acc_mean", "std"),
+            val_macro_f1_mean=("val_macro_f1_mean", "mean"),
+            val_grade_macro_f1_mean=("val_grade_macro_f1_mean", "mean"),
+        )
+        ref_val = marg.iloc[0]["val_roc_auc_mean"]
+        for _, r in marg.iterrows():
+            rows.append(
+                {
+                    "ablation_group": f"marginal_{factor}",
+                    "factor_varied": factor,
+                    "level": str(r[factor]),
+                    "fixed_context": "matched mean over full 96-config factorial grid",
+                    "features": "all_grid",
+                    "shared": "per_input",
+                    "n_configs": int(r["n_configs"]),
+                    "n_seeds": 3,
+                    "val_roc_auc_mean": float(r["val_roc_auc_mean"]),
+                    "val_roc_auc_std": float(r["val_roc_auc_std"]),
+                    "val_bal_acc_mean": float(r["val_bal_acc_mean"]),
+                    "val_bal_acc_std": float(r["val_bal_acc_std"]),
+                    "val_macro_f1_mean": float(r["val_macro_f1_mean"]),
+                    "val_grade_macro_f1_mean": float(r["val_grade_macro_f1_mean"]),
+                    "delta_vs_ref_roc_auc": float(r["val_roc_auc_mean"] - ref_val),
+                }
+            )
+    return pd.DataFrame(rows)
+
+
 # figures
 
 
@@ -579,7 +1058,7 @@ def style_axis(ax) -> None:
 def plot_inputs(cis: pd.DataFrame, inputs: list[str], n_boot: int, path: Path) -> None:
     """One panel per metric; lines = MTL inputs; error bars = 95% bootstrap CI."""
     plt.switch_backend("Agg")
-    fig, axes = plt.subplots(1, len(METRICS), figsize=(22, 4.4), sharey=True)
+    fig, axes = plt.subplots(1, len(METRICS), figsize=(25.5, 4.5), sharey=True)
     fig.patch.set_facecolor(SURFACE)
     per = cis[cis["target"].isin(TARGETS)]
     low = np.floor(per["ci_low"].min() * 10) / 10
@@ -623,11 +1102,11 @@ def plot_baselines(
     complexity), each labelled with its value. Rows without a CI (the separate autoencoder
     models) get no error bar; a missing value (their grade specificity) is marked n/a."""
     plt.switch_backend("Agg")
-    fig, axes = plt.subplots(len(METRICS), 1, figsize=(18, 3.6 * len(METRICS)))
+    fig, axes = plt.subplots(len(TABLE_METRICS), 1, figsize=(18, 3.6 * len(TABLE_METRICS)))
     fig.patch.set_facecolor(SURFACE)
     x = np.arange(len(TARGETS))
     width = 0.86 / len(models)
-    for ax, m in zip(axes, METRICS):
+    for ax, m in zip(axes, TABLE_METRICS):
         style_axis(ax)
         for j, model in enumerate(models):
             pos = x + (j - (len(models) - 1) / 2) * width
@@ -681,6 +1160,276 @@ def plot_baselines(
     plt.close(fig)
 
 
+def plot_pr_curves(all_models: dict[str, dict], path: Path) -> None:
+    """Precision-recall curves across binary targets and Grade 1/2/3 OVR on GSE81538 test."""
+    plt.switch_backend("Agg")
+    panels = [
+        ("er", None, "ER+"),
+        ("pgr", None, "PgR+"),
+        ("her2", None, "HER2+"),
+        ("ki67", None, "Ki67-high"),
+        ("grade", 0, "Grade 1 (OVR)"),
+        ("grade", 1, "Grade 2 (OVR)"),
+        ("grade", 2, "Grade 3 (OVR)"),
+    ]
+    fig, axes = plt.subplots(2, 4, figsize=(18.5, 8.8), sharex=True, sharey=True)
+    fig.patch.set_facecolor(SURFACE)
+    palette = {
+        "MTL wilcoxon1000": (MODEL_COLORS["MTL MLP"], "-"),
+        "MTL all": (INPUT_STYLE["all"][0], "-"),
+        "MTL all_sw": (INPUT_STYLE["all_sw"][0], "--"),
+        "XGBoost": (MODEL_COLORS["XGBoost"], "-."),
+        "Single-task MLP": (MODEL_COLORS["Single-task MLP"], ":"),
+        "TabPFN-Wide": (MODEL_COLORS["TabPFN-Wide"], "-"),
+        "Supervised VAE (mtl-mlp head) + probe": (
+            MODEL_COLORS["Supervised VAE (mtl-mlp head) + probe"],
+            "--",
+        ),
+        "Supervised VAE (linear heads) + probe": (
+            MODEL_COLORS["Supervised VAE (linear heads) + probe"],
+            "-.",
+        ),
+        "VAE + probe": ("#7f8c8d", ":"),
+    }
+
+    for ax, (t, cls_idx, title) in zip(axes.flat, panels):
+        style_axis(ax)
+        ax.grid(axis="x", color=GRID, linewidth=0.5)
+        for mname, seeds_dict in all_models.items():
+            y_ref = next(iter(seeds_dict.values()))[t][0]
+            probs_mean = np.mean([pt[t][1] for pt in seeds_dict.values()], axis=0)
+            if cls_idx is None:
+                y_bin, score = y_ref, probs_mean
+            else:
+                y_bin = (y_ref == cls_idx).astype(int)
+                score = probs_mean[:, cls_idx]
+            prec, rec, _ = precision_recall_curve(y_bin, score)
+            ap = average_precision_score(y_bin, score)
+            color, ls = palette.get(mname, (INK_2, "-"))
+            ax.plot(
+                rec, prec, color=color, linestyle=ls, linewidth=1.7, label=f"{mname} ({ap:.3f})"
+            )
+        prevalence = float(y_bin.mean())
+        ax.axhline(prevalence, color="#9a9892", linestyle="--", linewidth=0.9)
+        ax.set_title(f"{title} (pos={prevalence:.1%})", color=INK, fontsize=10.5, loc="left")
+        legend_loc = "upper right" if (t == "grade" and cls_idx == 0) else "lower left"
+        ax.legend(
+            frameon=True,
+            facecolor=SURFACE,
+            edgecolor="none",
+            framealpha=0.90,
+            fontsize=6.2,
+            loc=legend_loc,
+            handlelength=1.8,
+        )
+        ax.set_xlim(0.0, 1.02)
+        ax.set_ylim(0.0, 1.04)
+
+    for ax in axes[1]:
+        ax.set_xlabel("Recall", color=INK_2, fontsize=9)
+    for ax in axes[:, 0]:
+        ax.set_ylabel("Precision", color=INK_2, fontsize=9)
+    axes.flat[-1].set_visible(False)
+
+    fig.suptitle(
+        "Held-out test Precision-Recall curves (GSE81538, n = 405; 3-seed probability ensembles)",
+        x=0.015,
+        ha="left",
+        color=INK,
+        fontsize=12,
+    )
+    fig.tight_layout(rect=(0, 0, 1, 0.94))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(path, dpi=150, facecolor=SURFACE)
+    plt.close(fig)
+
+
+def plot_grade_confusion_matrices(cm_df: pd.DataFrame, path: Path) -> None:
+    """Grid of 3x3 Grade confusion matrix heatmaps (count and row recall across 3 seeds)."""
+    plt.switch_backend("Agg")
+    model_names = list(dict.fromkeys(cm_df["model"]))
+    ncols = 3 if len(model_names) > 5 else len(model_names)
+    nrows = -(-len(model_names) // ncols)
+    fig, axes = plt.subplots(nrows, ncols, figsize=(3.9 * ncols, 3.8 * nrows), squeeze=False)
+    fig.patch.set_facecolor(SURFACE)
+
+    for ax, mname in zip(axes.flat, model_names):
+        sub = cm_df[cm_df["model"] == mname]
+        counts = sub.pivot(index="true_grade", columns="pred_grade", values="count_mean").loc[
+            [1, 2, 3], [1, 2, 3]
+        ]
+        recalls = sub.pivot(
+            index="true_grade", columns="pred_grade", values="row_recall_mean"
+        ).loc[[1, 2, 3], [1, 2, 3]]
+        ax.imshow(recalls.to_numpy(), cmap="Blues", vmin=0.0, vmax=1.0)
+        for i in range(3):
+            for j in range(3):
+                val = recalls.iloc[i, j]
+                cnt = counts.iloc[i, j]
+                txt_color = "#ffffff" if val > 0.55 else INK
+                ax.text(
+                    j,
+                    i,
+                    f"{cnt:.1f}\n({val:.0%})",
+                    ha="center",
+                    va="center",
+                    color=txt_color,
+                    fontsize=8.5,
+                )
+        ax.set_xticks([0, 1, 2], ["Pred 1", "Pred 2", "Pred 3"], fontsize=8.5, color=INK_2)
+        ax.set_yticks([0, 1, 2], ["True 1", "True 2", "True 3"], fontsize=8.5, color=INK_2)
+        ax.set_title(mname, color=INK, fontsize=9.5)
+        for side in ax.spines.values():
+            side.set_visible(False)
+    for ax in axes.flat[len(model_names) :]:
+        ax.set_visible(False)
+
+    fig.suptitle(
+        "Held-out GSE81538 3x3 Grade confusion matrices (mean count and row recall across 3 seeds)",
+        x=0.015,
+        ha="left",
+        color=INK,
+        fontsize=11.5,
+    )
+    fig.tight_layout(rect=(0, 0.02, 1, 0.94 if nrows > 1 else 0.90))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(path, dpi=150, facecolor=SURFACE)
+    plt.close(fig)
+
+
+def plot_val_vs_test_shift(shift_df: pd.DataFrame, path: Path) -> None:
+    """Plot validation vs held-out test 5-target mean ROC-AUC and balanced accuracy."""
+    if shift_df.empty:
+        return
+    plt.switch_backend("Agg")
+    mean_df = shift_df[shift_df["target"] == "mean"].copy()
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(15.5, 5.4))
+    fig.patch.set_facecolor(SURFACE)
+    x = np.arange(len(mean_df))
+    w = 0.36
+    low = min(
+        0.70,
+        float(
+            min(
+                mean_df["val_roc_auc_mean"].min(),
+                mean_df["test_roc_auc_mean"].min(),
+                mean_df["val_balanced_accuracy_mean"].min(),
+                mean_df["test_balanced_accuracy_mean"].min(),
+            )
+        )
+        - 0.03,
+    )
+
+    for ax, metric, title in (
+        (ax1, "roc_auc", "5-target mean ROC-AUC: Validation vs Test"),
+        (ax2, "balanced_accuracy", "5-target mean balanced accuracy: Validation vs Test"),
+    ):
+        style_axis(ax)
+        ax.bar(
+            x - w / 2,
+            mean_df[f"val_{metric}_mean"],
+            w,
+            yerr=mean_df[f"val_{metric}_std"],
+            capsize=2.5,
+            color="#9a9892",
+            label="GSE96058 val (n=655)",
+        )
+        ax.bar(
+            x + w / 2,
+            mean_df[f"test_{metric}_mean"],
+            w,
+            yerr=mean_df[f"test_{metric}_std"],
+            capsize=2.5,
+            color="#2a78d6",
+            label="GSE81538 test (n=405)",
+        )
+        ax.set_xticks(x, mean_df["model"], rotation=28, ha="right", fontsize=8)
+        ax.set_ylim(low, 1.01)
+        ax.set_title(title, color=INK, fontsize=10.5, loc="left")
+    handles, names = ax1.get_legend_handles_labels()
+    fig.legend(handles, names, loc="upper right", ncol=2, frameon=False, fontsize=8.5)
+
+    fig.suptitle(
+        "Cohort distribution shift: GSE96058 validation vs GSE81538 consensus test",
+        x=0.015,
+        ha="left",
+        color=INK,
+        fontsize=11.5,
+    )
+    fig.tight_layout(rect=(0, 0, 1, 0.90))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(path, dpi=150, facecolor=SURFACE)
+    plt.close(fig)
+
+
+def plot_ablations(abl_df: pd.DataFrame, path: Path) -> None:
+    """Plot key controlled one-factor-at-a-time MTL validation ablations."""
+    if abl_df.empty:
+        return
+    plt.switch_backend("Agg")
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13.5, 4.6))
+    fig.patch.set_facecolor(SURFACE)
+    for ax in (ax1, ax2):
+        style_axis(ax)
+
+    # Panel 1: Feature set (all vs wilcoxon1000 vs pca500) holding softmax/do0.3/lr0.001 fixed
+    f_sub = abl_df[
+        abl_df["ablation_group"].isin(
+            ["feature_set_no_sw_softmax_do0.3_lr0.001", "feature_set_sw_softmax_do0.3_lr0.001"]
+        )
+    ]
+    bases = ["all", "wilcoxon1000", "pca500"]
+    x = np.arange(len(bases))
+    w = 0.35
+    for offset, gname, label, color in (
+        (-w / 2, "feature_set_no_sw_softmax_do0.3_lr0.001", "Per-gene z-score only", "#2a78d6"),
+        (w / 2, "feature_set_sw_softmax_do0.3_lr0.001", "Sample-wise (_sw) + per-gene", "#1baf7a"),
+    ):
+        d = f_sub[f_sub["ablation_group"] == gname].set_index("level").reindex(bases)
+        ax1.bar(
+            x + offset,
+            d["val_roc_auc_mean"],
+            w,
+            yerr=d["val_roc_auc_std"].fillna(0),
+            capsize=2.5,
+            color=color,
+            label=label,
+        )
+    ax1.set_xticks(x, bases)
+    ax1.set_ylim(0.875, 0.902)
+    ax1.set_ylabel("Mean 5-target val ROC-AUC", color=INK_2, fontsize=9)
+    ax1.set_title(
+        "One-factor ablation: input & _sw (softmax, do=0.3, lr=1e-3)",
+        color=INK,
+        fontsize=10,
+        loc="left",
+    )
+    ax1.legend(frameon=False, fontsize=8.5)
+
+    # Panel 2: Marginal effect across all 96 configs
+    m_sub = abl_df[abl_df["ablation_group"].str.startswith("marginal_")]
+    labels = [f"{r['factor_varied']}={r['level']}" for _, r in m_sub.iterrows()]
+    y_pos = np.arange(len(m_sub))
+    ax2.barh(y_pos, m_sub["val_roc_auc_mean"], color="#eb6834", height=0.65)
+    ax2.set_yticks(y_pos, labels, fontsize=8)
+    ax2.invert_yaxis()
+    ax2.set_xlim(0.880, 0.895)
+    ax2.set_xlabel("Matched mean val ROC-AUC across 96-config grid", color=INK_2, fontsize=9)
+    ax2.set_title("Matched factorial means by design factor", color=INK, fontsize=10, loc="left")
+
+    fig.suptitle(
+        "Controlled MultiTaskMLP validation ablations (extracted from reports/mtl_sweep_results.csv)",
+        x=0.015,
+        ha="left",
+        color=INK,
+        fontsize=11.5,
+    )
+    fig.tight_layout(rect=(0, 0, 1, 0.92))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(path, dpi=150, facecolor=SURFACE)
+    plt.close(fig)
+
+
 @app.command()
 def main(
     top_input: Annotated[
@@ -692,16 +1441,19 @@ def main(
     n_boot: Annotated[int, typer.Option(help="Bootstrap resamples.")] = N_BOOT,
     predictions_path: Path = TEST_PREDICTIONS_PATH,
     results_path: Path = TEST_RESULTS_PATH,
+    sweep_results_path: Path = SWEEP_RESULTS_PATH,
     xgboost_predictions_path: Path = XGBOOST_PREDICTIONS_PATH,
     xgboost_results_path: Path = XGBOOST_TEST_PATH,
+    xgboost_val_path: Path = XGBOOST_VAL_SWEEP_PATH,
     single_task_dir: Annotated[
-        Path, typer.Option(help="Folder with the 2.0_mlp_* test CSVs.")
+        Path, typer.Option(help="Folder with the 2.0_mlp_* test and val CSVs.")
     ] = REPORTS_DIR,
     tabpfn_model: Annotated[
         str, typer.Option(help="TabPFN checkpoint whose test run to include (same input).")
     ] = "wide-v2-5k",
     vae_predictions_path: Path = VAE_PREDICTIONS_PATH,
     vae_results_path: Path = VAE_RESULTS_PATH,
+    vae_sweep_path: Path = VAE_SWEEP_RESULTS_PATH,
     separate_ae_dir: Annotated[
         Path, typer.Option(help="Folder with the 3.0_ae_* / 3.1_sae_* test CSVs.")
     ] = REPORTS_DIR,
@@ -788,7 +1540,43 @@ def main(
     comp = comparison_table(table, separate_ae, model_inputs, n_seeds)
     comp.to_csv(COMPARISON_PATH, index=False)
     COMPARISON_MD_PATH.write_text(comparison_markdown(comp, n_boot))
-    logger.success(f"saved {COMPARISON_PATH.name} and {COMPARISON_MD_PATH.name}")
+
+    # Secondary metrics, confusion matrices, PR curves, val-vs-test shift, and ablations
+    labeled_models = {f"MTL {inp}": mtl[inp] for inp in inputs}
+    labeled_models.update(baselines)
+
+    per_class_df = compute_per_class_metrics(labeled_models)
+    per_class_df.to_csv(PER_CLASS_PATH, index=False)
+
+    cm_df = compute_grade_confusion_matrices(labeled_models)
+    cm_df.to_csv(GRADE_CM_PATH, index=False)
+    plot_pr_curves(labeled_models, PR_CURVES_FIGURE_PATH)
+    plot_grade_confusion_matrices(cm_df, GRADE_CM_FIGURE_PATH)
+
+    tabpfn_val_path = REPORTS_DIR / f"4.0_tabpfn_{tabpfn_model}_{top_input}_val.csv"
+    shift_df = compute_val_vs_test_shift(
+        results_path,
+        sweep_results_path,
+        xgboost_val_path,
+        xgboost_results_path,
+        single_task_dir,
+        gene_set,
+        tabpfn_val_path=tabpfn_val_path,
+        tabpfn_test_path=tabpfn_results_path,
+        vae_sweep_path=vae_sweep_path,
+        vae_test_path=vae_results_path,
+        vae_input=vae_input,
+    )
+    shift_df.to_csv(VAL_TEST_SHIFT_PATH, index=False)
+    plot_val_vs_test_shift(shift_df, SHIFT_FIGURE_PATH)
+
+    abl_df = extract_mtl_ablations(sweep_results_path)
+    abl_df.to_csv(ABLATIONS_PATH, index=False)
+    plot_ablations(abl_df, ABLATIONS_FIGURE_PATH)
+
+    logger.success(
+        f"saved {COMPARISON_PATH.name}, {COMPARISON_MD_PATH.name}, secondary metrics, and plots"
+    )
 
     for m in TABLE_METRICS:
         wide = comp[comp["metric"] == m].pivot(index="target", columns="model", values="estimate")
@@ -808,6 +1596,24 @@ def main(
     sig = model_diffs[model_diffs["excludes_zero"]]
     print(f"\nModel differences whose 95% CI excludes 0 ({len(sig)} of {len(model_diffs)}):")
     print(sig.round(3).to_string(index=False) if len(sig) else "none")
+
+    if not shift_df.empty:
+        print("\nValidation vs Held-Out Test 5-target mean shift:")
+        print(
+            shift_df[shift_df["target"] == "mean"][
+                [
+                    "model",
+                    "val_roc_auc_mean",
+                    "test_roc_auc_mean",
+                    "shift_roc_auc",
+                    "val_balanced_accuracy_mean",
+                    "test_balanced_accuracy_mean",
+                    "shift_balanced_accuracy",
+                ]
+            ]
+            .round(4)
+            .to_string(index=False)
+        )
 
 
 if __name__ == "__main__":
