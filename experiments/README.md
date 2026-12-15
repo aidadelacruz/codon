@@ -78,6 +78,30 @@ runs; the validation metric CSV contains the results for every sweep input.
 
 
 
+
+
+## Embedding experiments (notebooks 3.0 and 3.1)
+
+ROC-AUC on GSE81538 (n=405). The autoencoder row is the saved `ae64` model (seed
+42); the supervised row is the fine-tuned model retrained with seed 42.
+
+| Model / input | ER | PgR | HER2 | Ki67 | Grade | Mean |
+|---|---:|---:|---:|---:|---:|---:|
+| PCA-64 + logistic regression | 0.978 | 0.946 | 0.946 | 0.910 | 0.896 | 0.935 |
+| Denoising autoencoder + logistic regression | 0.981 | 0.948 | 0.941 | 0.903 | 0.898 | 0.934 |
+| Supervised autoencoder, fine-tuned | 0.978 | 0.952 | 0.947 | 0.894 | 0.905 | 0.935 |
+
+
+### Embedding run log
+
+| Date | Model and settings | Seed | Validation ROC-AUC: ER, PgR, HER2, Ki67, Grade | Notes |
+|---|---|---:|---:|---|
+| 2026-11-30 | Denoising AE + logistic regression; 5,000 genes, hidden 256, z 64, mask 0.2, wd 0.01, dropout 0 | 42 | 0.971, 0.923, 0.924, 0.815, 0.843 | Best epoch 87; val R² 0.572; saved as `ae64` |
+| 2026-11-30 | Same AE setting | 43 | 0.969, 0.921, 0.902, 0.815, 0.843 | Best epoch 90; val R² 0.571 |
+| 2026-11-30 | Same AE setting | 44 | 0.975, 0.918, 0.903, 0.824, 0.851 | Best epoch 135; val R² 0.572 |
+| 2026-12-01 | Supervised AE; init `ae64`, lr 0.0001, rec weight 0.1, stop on val AUC | 42 | 0.970, 0.909, 0.917, 0.828, 0.851 | Best epoch 42 |
+| 2026-12-01 | Same supervised setting | 43 | 0.973, 0.912, 0.916, 0.830, 0.848 | Best epoch 50 |
+| 2026-12-01 | Same supervised setting | 44 | 0.973, 0.916, 0.920, 0.833, 0.845 | Best epoch 38 |
 ## Tabpfn Run log
 
 | Date | Run by | Model / input | Seed | Validation ROC-AUC: ER, PgR, HER2, Ki67, Grade | Device, time | Notes |
