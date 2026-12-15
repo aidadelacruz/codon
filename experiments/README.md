@@ -20,7 +20,7 @@ are retained in the linked CSVs.
 
 | Target | Input and selected settings | Seeds 42 / 43 / 44 ROC-AUC | Mean ± SD |
 |---|---|---|---:|
-| ER | Wilcoxon top 1,000; lr 0.001, weight decay 0.0001, batch size 64, clip 5.0 | 0.9816 / 0.9823 / 0.9822 | 0.9820 ± 0.0004 |
+| ER | Wilcoxon top 1,000; lr 0.001, k_reg 0.001, grad clip 0.1 (shared template, 2026-12-15) | 0.9699 / 0.9779 / 0.9783 | 0.9754 ± 0.0048 |
 | PgR | Wilcoxon top 1,000; lr 0.001, k_reg 0.001, grad clip 0.1 | 0.9035 / 0.8989 / 0.9071 | 0.9032 ± 0.0041 |
 | HER2 | Wilcoxon top 1,000; lr 0.001, k_reg 0.001, grad clip 0.01 | 0.9420 / 0.9347 / 0.9393 | 0.9387 ± 0.0037 |
 | Ki67 | Wilcoxon top 1,000; lr 0.001, k_reg 0.001, grad clip 0.1 | 0.8267 / 0.8365 / 0.8388 | 0.8340 ± 0.0064 |
@@ -60,9 +60,12 @@ runs; the validation metric CSV contains the results for every sweep input.
 
 | Date | Model and selected settings | Seed | ROC-AUC |
 |---|---|---:|---:|
-| 2026-11-24 | ER MLP, Wilcoxon 1,000; lr 0.001, weight decay 0.0001, batch 64, clip 5.0 | 42 | 0.9816 |
-| 2026-11-24 | Same ER setting | 43 | 0.9823 |
-| 2026-11-24 | Same ER setting | 44 | 0.9822 |
+| 2026-11-24 | ER MLP, older 512→128 design (batch norm, AdamW, `pos_weight`; superseded 2026-12-15), Wilcoxon 1,000; lr 0.001, weight decay 0.0001, batch 64, clip 5.0 | 42 | 0.9816 |
+| 2026-11-24 | Same ER setting (superseded) | 43 | 0.9823 |
+| 2026-11-24 | Same ER setting (superseded) | 44 | 0.9822 |
+| 2026-12-15 | ER MLP, shared MD-AD template, Wilcoxon 1,000; lr 0.001, k_reg 0.001, grad clip 0.1 | 42 | 0.9699 |
+| 2026-12-15 | Same ER setting | 43 | 0.9779 |
+| 2026-12-15 | Same ER setting | 44 | 0.9783 |
 | 2026-11-24 | PgR MLP, Wilcoxon 1,000; lr 0.001, k_reg 0.001, grad clip 0.1 | 42 | 0.9035 |
 | 2026-11-24 | Same PgR setting | 43 | 0.8989 |
 | 2026-11-24 | Same PgR setting | 44 | 0.9071 |

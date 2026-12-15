@@ -32,6 +32,25 @@ Move each of these into an entry above once it's decided.
 - What is the train/validation/test split strategy?
 - Which metric decides the best model?
 
+## 2026-12-15: ER single-task MLP moved to the shared template
+
+`2.0-br-mlp-er` was the first single-task MLP and used its own design: a 512 → 128 trunk
+with batch norm and dropout 0.3, AdamW, a cosine schedule with warm-up, gradient clip 5,
+patience 30 and `pos_weight`. The other four used the MD-AD template (1,000 → 500 → 100 →
+50 → 10, dropout 0.1, He init, hand-added L2 on hidden weights, Adam, batch 20, patience 20,
+the same 8-config grid, no class weighting).
+
+The ER notebook is now the same template with `TARGET = "er"`, so the five single-task MLPs
+are one controlled design and a fair control for the multi-task MLP. ER loses `pos_weight`,
+so its balanced accuracy may fall; class weighting is a later experiment for all five
+together, not for ER alone.
+
+The old ER result files (`2.0_mlp_er_val_results.csv`, `2.0_mlp_er_test_results.csv`, the
+old predictions and figures) were removed so no comparison mixes the two designs. The new
+run writes `2.0_mlp_er_val_grid.csv`, `2.0_mlp_er_test.csv` and
+`2.0_mlp_er_test_predictions.csv`, like the other targets. Chosen on validation; the test
+cell runs once after the grid.
+
 ## 2026-12-08: TabPFN-Wide configuration for the held-out test
 
 Validation ROC-AUC (GSE96058), mean of five biomarkers over seeds 42/43/44:
